@@ -1,5 +1,7 @@
 #pragma once
 
+#include <algorithm>
+
 #include "cista/strong.h"
 
 namespace cista {
@@ -14,7 +16,8 @@ struct paged_vecvec {
   using size_type = typename Paged::size_type;
   using data_value_type = typename Paged::value_type;
 
-  struct const_bucket final {
+  template <bool IsIterator>
+  struct basic_const_bucket final {
     using size_type = typename Paged::size_type;
     using data_value_type = typename Paged::value_type;
 
@@ -28,7 +31,7 @@ struct paged_vecvec {
     using difference_type = std::ptrdiff_t;
     using pointer = std::add_pointer_t<value_type>;
 
-    const_bucket(paged_vecvec const* pv, Key const i) : pv_{pv}, i_{i} {}
+    basic_const_bucket(paged_vecvec const* pv, Key const i) : pv_{pv}, i_{i} {}
 
     template <typename T = std::decay_t<data_value_type>,
               typename = std::enable_if_t<std::is_same_v<T, char>>>
@@ -38,8 +41,10 @@ struct paged_vecvec {
 
     const_iterator begin() const { return pv_->data(i_); }
     const_iterator end() const { return pv_->data(i_) + size(); }
-    friend const_iterator begin(const_bucket const& b) { return b.begin(); }
-    friend const_iterator end(const_bucket const& b) { return b.end(); }
+    friend const_iterator begin(basic_const_bucket const& b) {
+      return b.begin();
+    }
+    friend const_iterator end(basic_const_bucket const& b) { return b.end(); }
 
     value_type const& operator[](std::size_t const i) const {
       assert(i < size());
@@ -66,50 +71,55 @@ struct paged_vecvec {
       return (*this)[size() - 1U];
     }
 
-    const_bucket operator*() const { return *this; }
+    basic_const_bucket<false> operator*() const { return {pv_, i_}; }
 
     size_type size() const { return pv_->page(i_).size_; }
     bool empty() const { return size() == 0U; }
 
-    friend bool operator==(const_bucket const& a, const_bucket const& b) {
-      assert(a.pv_ == b.pv_);
-      return a.i_ == b.i_;
+    friend bool operator==(basic_const_bucket const& a,
+                           basic_const_bucket const& b) {
+      if constexpr (IsIterator) {
+        assert(a.pv_ == b.pv_);
+        return a.i_ == b.i_;
+      } else {
+        return std::equal(a.begin(), a.end(), b.begin(), b.end());
+      }
     }
 
-    friend bool operator!=(const_bucket const& a, const_bucket const& b) {
-      assert(a.pv_ == b.pv_);
-      return a.i_ != b.i_;
+    friend bool operator!=(basic_const_bucket const& a,
+                           basic_const_bucket const& b) {
+      return !(a == b);
     }
 
-    const_bucket& operator++() {
+    basic_const_bucket& operator++() {
       ++i_;
       return *this;
     }
-    const_bucket& operator--() {
+    basic_const_bucket& operator--() {
       --i_;
       return *this;
     }
-    const_bucket operator*() { return *this; }
-    const_bucket& operator+=(difference_type const n) {
+    basic_const_bucket<false> operator*() { return {pv_, i_}; }
+    basic_const_bucket& operator+=(difference_type const n) {
       i_ += n;
       return *this;
     }
-    const_bucket& operator-=(difference_type const n) {
+    basic_const_bucket& operator-=(difference_type const n) {
       i_ -= n;
       return *this;
     }
-    const_bucket operator+(difference_type const n) const {
+    basic_const_bucket operator+(difference_type const n) const {
       auto tmp = *this;
       tmp += n;
       return tmp;
     }
-    const_bucket operator-(difference_type const n) const {
+    basic_const_bucket operator-(difference_type const n) const {
       auto tmp = *this;
       tmp -= n;
       return tmp;
     }
-    friend difference_type operator-(const_bucket const& a,
-                                     const_bucket const& b) {
+    friend difference_type operator-(basic_const_bucket const& a,
+                                     basic_const_bucket const& b) {
       assert(a.pv_ == b.pv_);
       return a.i_ - b.i_;
     }
@@ -119,7 +129,8 @@ struct paged_vecvec {
     Key i_;
   };
 
-  struct bucket final {
+  template <bool IsIterator>
+  struct basic_bucket final {
     using size_type = typename Paged::size_type;
     using index_value_type = typename Paged::page_t;
     using data_value_type = typename Paged::value_type;
@@ -134,7 +145,7 @@ struct paged_vecvec {
     using difference_type = std::ptrdiff_t;
     using pointer = std::add_pointer_t<value_type>;
 
-    bucket(paged_vecvec* pv, Key const i) : pv_{pv}, i_{i} {}
+    basic_bucket(paged_vecvec* pv, Key const i) : pv_{pv}, i_{i} {}
 
     value_type& front() {
       assert(!empty());
@@ -185,10 +196,10 @@ struct paged_vecvec {
     iterator end() { return pv_->data(i_) + size(); }
     const_iterator begin() const { return pv_->data(i_); }
     const_iterator end() const { return pv_->data(i_) + size(); }
-    friend iterator begin(bucket const& b) { return b.begin(); }
-    friend iterator end(bucket const& b) { return b.end(); }
-    friend iterator begin(bucket& b) { return b.begin(); }
-    friend iterator end(bucket& b) { return b.end(); }
+    friend iterator begin(basic_bucket const& b) { return b.begin(); }
+    friend iterator end(basic_bucket const& b) { return b.end(); }
+    friend iterator begin(basic_bucket& b) { return b.begin(); }
+    friend iterator end(basic_bucket& b) { return b.end(); }
 
     value_type& operator[](std::size_t const i) {
       assert(i < size());
@@ -210,51 +221,55 @@ struct paged_vecvec {
       return *(begin() + i);
     }
 
-    bucket operator*() const { return *this; }
+    basic_bucket<false> operator*() const { return {pv_, i_}; }
 
-    operator const_bucket() const { return {pv_, i_}; }
+    operator basic_const_bucket<IsIterator>() const { return {pv_, i_}; }
 
     size_type size() const { return pv_->page(i_).size_; }
     bool empty() const { return size() == 0U; }
 
-    friend bool operator==(bucket const& a, bucket const& b) {
-      assert(a.pv_ == b.pv_);
-      return a.i_ == b.i_;
+    friend bool operator==(basic_bucket const& a, basic_bucket const& b) {
+      if constexpr (IsIterator) {
+        assert(a.pv_ == b.pv_);
+        return a.i_ == b.i_;
+      } else {
+        return std::equal(a.begin(), a.end(), b.begin(), b.end());
+      }
     }
 
-    friend bool operator!=(bucket const& a, bucket const& b) {
-      assert(a.pv_ == b.pv_);
-      return a.i_ != b.i_;
+    friend bool operator!=(basic_bucket const& a, basic_bucket const& b) {
+      return !(a == b);
     }
 
-    bucket& operator++() {
+    basic_bucket& operator++() {
       ++i_;
       return *this;
     }
-    bucket& operator--() {
+    basic_bucket& operator--() {
       --i_;
       return *this;
     }
-    bucket operator*() { return *this; }
-    bucket& operator+=(difference_type const n) {
+    basic_bucket<false> operator*() { return {pv_, i_}; }
+    basic_bucket& operator+=(difference_type const n) {
       i_ += n;
       return *this;
     }
-    bucket& operator-=(difference_type const n) {
+    basic_bucket& operator-=(difference_type const n) {
       i_ -= n;
       return *this;
     }
-    bucket operator+(difference_type const n) const {
+    basic_bucket operator+(difference_type const n) const {
       auto tmp = *this;
       tmp += n;
       return tmp;
     }
-    bucket operator-(difference_type const n) const {
+    basic_bucket operator-(difference_type const n) const {
       auto tmp = *this;
       tmp -= n;
       return tmp;
     }
-    friend difference_type operator-(bucket const& a, bucket const& b) {
+    friend difference_type operator-(basic_bucket const& a,
+                                     basic_bucket const& b) {
       assert(a.pv_ == b.pv_);
       return a.i_ - b.i_;
     }
@@ -267,9 +282,11 @@ struct paged_vecvec {
     Key i_;
   };
 
+  using bucket = basic_bucket<false>;
+  using const_bucket = basic_const_bucket<false>;
   using value_type = bucket;
-  using iterator = bucket;
-  using const_iterator = bucket;
+  using iterator = basic_bucket<true>;
+  using const_iterator = basic_const_bucket<true>;
 
   bucket operator[](Key const i) { return {this, i}; }
   const_bucket operator[](Key const i) const { return {this, i}; }
@@ -303,21 +320,15 @@ struct paged_vecvec {
   base_t<Key> size() const { return idx_.size(); }
   bool empty() const { return idx_.empty(); }
 
-  bucket begin() { return empty() ? bucket{nullptr, Key{}} : front(); }
-  bucket end() {
-    return empty() ? bucket{nullptr, Key{}} : operator[](Key{size()});
-  }
-  const_bucket begin() const {
-    return empty() ? const_bucket{nullptr, Key{}} : front();
-  }
-  const_bucket end() const {
-    return empty() ? const_bucket{nullptr, Key{}} : operator[](Key{size()});
-  }
+  iterator begin() { return {this, Key{0}}; }
+  iterator end() { return {this, Key{size()}}; }
+  const_iterator begin() const { return {this, Key{0}}; }
+  const_iterator end() const { return {this, Key{size()}}; }
 
-  friend bucket begin(paged_vecvec& m) { return m.begin(); }
-  friend bucket end(paged_vecvec& m) { return m.end(); }
-  friend const_bucket begin(paged_vecvec const& m) { return m.begin(); }
-  friend const_bucket end(paged_vecvec const& m) { return m.end(); }
+  friend iterator begin(paged_vecvec& m) { return m.begin(); }
+  friend iterator end(paged_vecvec& m) { return m.end(); }
+  friend const_iterator begin(paged_vecvec const& m) { return m.begin(); }
+  friend const_iterator end(paged_vecvec const& m) { return m.end(); }
 
   template <typename Container,
             typename = std::enable_if_t<std::is_convertible_v<

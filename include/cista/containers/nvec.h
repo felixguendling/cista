@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cinttypes>
+#include <algorithm>
 #include <iterator>
 #include <string_view>
 
@@ -10,7 +11,8 @@
 #include "cista/verify.h"
 
 namespace cista {
-template <typename DataVec, typename IndexVec, typename SizeType>
+template <typename DataVec, typename IndexVec, typename SizeType,
+          bool IsIterator = false>
 struct const_bucket final {
   using size_type = SizeType;
   using index_value_type = typename IndexVec::value_type;
@@ -63,7 +65,9 @@ struct const_bucket final {
     return data()[index()[i_] + i];
   }
 
-  const_bucket operator*() const { return *this; }
+  const_bucket<DataVec, IndexVec, SizeType> operator*() const {
+    return {data_, index_, static_cast<index_value_type>(i_)};
+  }
 
   std::size_t size() const { return bucket_end_idx() - bucket_begin_idx(); }
 
@@ -74,14 +78,16 @@ struct const_bucket final {
   friend const_iterator end(const_bucket const& b) { return b.end(); }
 
   friend bool operator==(const_bucket const& a, const_bucket const& b) {
-    assert(a.data_ == b.data_);
-    assert(a.index_ == b.index_);
-    return a.i_ == b.i_;
+    if constexpr (IsIterator) {
+      assert(a.data_ == b.data_);
+      assert(a.index_ == b.index_);
+      return a.i_ == b.i_;
+    } else {
+      return std::equal(a.begin(), a.end(), b.begin(), b.end());
+    }
   }
   friend bool operator!=(const_bucket const& a, const_bucket const& b) {
-    assert(a.data_ == b.data_);
-    assert(a.index_ == b.index_);
-    return a.i_ != b.i_;
+    return !(a == b);
   }
   const_bucket& operator++() {
     ++i_;
@@ -101,7 +107,6 @@ struct const_bucket final {
     --(*this);
     return tmp;
   }
-  const_bucket operator*() { return *this; }
   const_bucket& operator+=(difference_type const n) {
     i_ += n;
     return *this;
@@ -142,7 +147,8 @@ private:
   size_type i_{};
 };
 
-template <typename DataVec, typename IndexVec, typename SizeType>
+template <typename DataVec, typename IndexVec, typename SizeType,
+          bool IsIterator = false>
 struct bucket final {
   using size_type = SizeType;
   using index_value_type = typename IndexVec::value_type;
@@ -204,10 +210,12 @@ struct bucket final {
     return *(begin() + i);
   }
 
-  bucket operator*() const { return *this; }
+  bucket<DataVec, IndexVec, SizeType> operator*() const {
+    return {data_, index_, static_cast<index_value_type>(i_)};
+  }
 
-  operator const_bucket<DataVec, IndexVec, SizeType>() const {
-    return {data_, index_, i_};
+  operator const_bucket<DataVec, IndexVec, SizeType, IsIterator>() const {
+    return {data_, index_, static_cast<index_value_type>(i_)};
   }
 
   index_value_type size() const {
@@ -223,15 +231,15 @@ struct bucket final {
   friend iterator end(bucket& b) { return b.end(); }
 
   friend bool operator==(bucket const& a, bucket const& b) {
-    assert(a.data_ == b.data_);
-    assert(a.index_ == b.index_);
-    return a.i_ == b.i_;
+    if constexpr (IsIterator) {
+      assert(a.data_ == b.data_);
+      assert(a.index_ == b.index_);
+      return a.i_ == b.i_;
+    } else {
+      return std::equal(a.begin(), a.end(), b.begin(), b.end());
+    }
   }
-  friend bool operator!=(bucket const& a, bucket const& b) {
-    assert(a.data_ == b.data_);
-    assert(a.index_ == b.index_);
-    return a.i_ != b.i_;
-  }
+  friend bool operator!=(bucket const& a, bucket const& b) { return !(a == b); }
   bucket& operator++() {
     ++i_;
     return *this;
@@ -250,7 +258,6 @@ struct bucket final {
     --(*this);
     return tmp;
   }
-  bucket operator*() { return *this; }
   bucket& operator+=(difference_type const n) {
     i_ += n;
     return *this;
@@ -291,19 +298,21 @@ private:
 };
 
 template <std::size_t Depth, typename DataVec, typename IndexVec,
-          typename SizeType>
+          typename SizeType, bool IsIterator = false>
 struct const_meta_bucket {
   using index_value_type = typename IndexVec::value_type;
 
   using const_iterator = std::conditional_t<
-      Depth == 1U, const_bucket<DataVec, IndexVec, SizeType>,
-      const_meta_bucket<Depth - 1U, DataVec, IndexVec, SizeType>>;
+      Depth == 1U, const_bucket<DataVec, IndexVec, SizeType, true>,
+      const_meta_bucket<Depth - 1U, DataVec, IndexVec, SizeType, true>>;
   using iterator = const_iterator;
   using difference_type = std::ptrdiff_t;
-  using value_type = const_iterator;
+  using value_type = std::conditional_t<
+      Depth == 1U, const_bucket<DataVec, IndexVec, SizeType>,
+      const_meta_bucket<Depth - 1U, DataVec, IndexVec, SizeType>>;
   using pointer = void;
-  using reference = const_meta_bucket;
-  using const_reference = const_meta_bucket;
+  using reference = const_meta_bucket<Depth, DataVec, IndexVec, SizeType>;
+  using const_reference = reference;
   using iterator_category = std::random_access_iterator_tag;
   using size_type = SizeType;
 
@@ -321,9 +330,9 @@ struct const_meta_bucket {
   friend iterator begin(const_meta_bucket const& b) { return b.begin(); }
   friend iterator end(const_meta_bucket const& b) { return b.end(); }
 
-  reference operator*() const { return *this; }
+  reference operator*() const { return {data_, index_, i_}; }
 
-  iterator operator[](size_type const i) { return begin() + i; }
+  value_type operator[](size_type const i) const { return *(begin() + i); }
 
   const_meta_bucket& operator++() {
     ++i_;
@@ -364,7 +373,11 @@ struct const_meta_bucket {
 
   friend bool operator==(const_meta_bucket const& a,
                          const_meta_bucket const& b) {
-    return a.i_ == b.i_;
+    if constexpr (IsIterator) {
+      return a.i_ == b.i_;
+    } else {
+      return std::equal(a.begin(), a.end(), b.begin(), b.end());
+    }
   }
 
   friend bool operator!=(const_meta_bucket const& a,
@@ -388,20 +401,22 @@ private:
 };
 
 template <std::size_t Depth, typename DataVec, typename IndexVec,
-          typename SizeType>
+          typename SizeType, bool IsIterator = false>
 struct meta_bucket {
   using index_value_type = typename IndexVec::value_type;
 
-  using iterator =
+  using iterator = std::conditional_t<
+      Depth == 1U, bucket<DataVec, IndexVec, SizeType, true>,
+      meta_bucket<Depth - 1U, DataVec, IndexVec, SizeType, true>>;
+  using const_iterator = std::conditional_t<
+      Depth == 1U, const_bucket<DataVec, IndexVec, SizeType, true>,
+      const_meta_bucket<Depth - 1U, DataVec, IndexVec, SizeType, true>>;
+
+  using value_type =
       std::conditional_t<Depth == 1U, bucket<DataVec, IndexVec, SizeType>,
                          meta_bucket<Depth - 1U, DataVec, IndexVec, SizeType>>;
-  using const_iterator = std::conditional_t<
-      Depth == 1U, const_bucket<DataVec, IndexVec, SizeType>,
-      const_meta_bucket<Depth - 1U, DataVec, IndexVec, SizeType>>;
-
-  using value_type = iterator;
   using iterator_category = std::random_access_iterator_tag;
-  using reference = meta_bucket;
+  using reference = meta_bucket<Depth, DataVec, IndexVec, SizeType>;
   using const_reference = const_meta_bucket<Depth, DataVec, IndexVec, SizeType>;
   using difference_type = std::ptrdiff_t;
   using size_type = SizeType;
@@ -426,12 +441,12 @@ struct meta_bucket {
   friend const_iterator end(meta_bucket const& b) { return b.end(); }
 
   reference operator*() const { return {data_, index_, i_}; }
-  reference operator*() { return *this; }
 
-  iterator operator[](size_type const i) { return begin() + i; }
-  const_iterator operator[](size_type const i) const { return begin() + i; }
+  auto operator[](size_type const i) { return *(begin() + i); }
+  auto operator[](size_type const i) const { return *(begin() + i); }
 
-  operator const_meta_bucket<Depth, DataVec, IndexVec, SizeType>() const {
+  operator const_meta_bucket<Depth, DataVec, IndexVec, SizeType, IsIterator>()
+      const {
     return {data_, index_, i_};
   }
 
@@ -474,7 +489,11 @@ struct meta_bucket {
   }
 
   friend bool operator==(meta_bucket const& a, meta_bucket const& b) {
-    return a.i_ == b.i_;
+    if constexpr (IsIterator) {
+      return a.i_ == b.i_;
+    } else {
+      return std::equal(a.begin(), a.end(), b.begin(), b.end());
+    }
   }
 
   friend bool operator!=(meta_bucket const& a, meta_bucket const& b) {
@@ -509,11 +528,13 @@ struct basic_nvec {
 
   using iterator_category = std::random_access_iterator_tag;
   using difference_type = std::ptrdiff_t;
-  using iterator = meta_bucket<N - 1U, DataVec, IndexVec, SizeType>;
-  using const_iterator = const_meta_bucket<N - 1U, DataVec, IndexVec, SizeType>;
-  using reference = iterator;
-  using const_reference = const_iterator;
-  using value_type = iterator;
+  using iterator = meta_bucket<N - 1U, DataVec, IndexVec, SizeType, true>;
+  using const_iterator =
+      const_meta_bucket<N - 1U, DataVec, IndexVec, SizeType, true>;
+  using reference = meta_bucket<N - 1U, DataVec, IndexVec, SizeType>;
+  using const_reference =
+      const_meta_bucket<N - 1U, DataVec, IndexVec, SizeType>;
+  using value_type = reference;
 
   iterator begin() { return {&data_, &index_.back(), 0U}; }
   iterator end() { return {&data_, &index_.back(), size()}; }
@@ -521,11 +542,11 @@ struct basic_nvec {
   const_iterator begin() const { return {&data_, &index_.back(), 0U}; }
   const_iterator end() const { return {&data_, &index_.back(), size()}; }
 
-  iterator front() { return begin(); }
-  iterator back() { return begin() + size() - 1; }
+  reference front() { return *begin(); }
+  reference back() { return *(begin() + size() - 1); }
 
-  const_iterator front() const { return begin(); }
-  const_iterator back() const { return begin() + size() - 1; }
+  const_reference front() const { return *begin(); }
+  const_reference back() const { return *(begin() + size() - 1); }
 
   template <typename Container>
   void emplace_back(Container&& bucket) {
@@ -537,8 +558,10 @@ struct basic_nvec {
     add<N - 1>(bucket);
   }
 
-  iterator operator[](Key const k) { return begin() + to_idx(k); }
-  const_iterator operator[](Key const k) const { return begin() + to_idx(k); }
+  reference operator[](Key const k) { return *(begin() + to_idx(k)); }
+  const_reference operator[](Key const k) const {
+    return *(begin() + to_idx(k));
+  }
 
   size_type size() const {
     return index_[N - 1].size() == 0U ? 0U : (index_[N - 1].size() - 1U);
@@ -658,29 +681,29 @@ struct nvec_iterator_traits {
 
 }  // namespace cista
 
-// Buckets are also the iterators over the buckets of the level above.
 namespace std {
 
 template <std::size_t Depth, typename DataVec, typename IndexVec,
           typename SizeType>
-struct iterator_traits<cista::meta_bucket<Depth, DataVec, IndexVec, SizeType>>
+struct iterator_traits<
+    cista::meta_bucket<Depth, DataVec, IndexVec, SizeType, true>>
     : cista::nvec_iterator_traits<
           cista::meta_bucket<Depth, DataVec, IndexVec, SizeType>> {};
 
 template <std::size_t Depth, typename DataVec, typename IndexVec,
           typename SizeType>
 struct iterator_traits<
-    cista::const_meta_bucket<Depth, DataVec, IndexVec, SizeType>>
+    cista::const_meta_bucket<Depth, DataVec, IndexVec, SizeType, true>>
     : cista::nvec_iterator_traits<
           cista::const_meta_bucket<Depth, DataVec, IndexVec, SizeType>> {};
 
 template <typename DataVec, typename IndexVec, typename SizeType>
-struct iterator_traits<cista::bucket<DataVec, IndexVec, SizeType>>
+struct iterator_traits<cista::bucket<DataVec, IndexVec, SizeType, true>>
     : cista::nvec_iterator_traits<cista::bucket<DataVec, IndexVec, SizeType>> {
 };
 
 template <typename DataVec, typename IndexVec, typename SizeType>
-struct iterator_traits<cista::const_bucket<DataVec, IndexVec, SizeType>>
+struct iterator_traits<cista::const_bucket<DataVec, IndexVec, SizeType, true>>
     : cista::nvec_iterator_traits<
           cista::const_bucket<DataVec, IndexVec, SizeType>> {};
 
@@ -688,15 +711,15 @@ struct iterator_traits<cista::const_bucket<DataVec, IndexVec, SizeType>>
 // Treat nvec buckets as views so prvalues satisfy viewable_range.
 namespace ranges {
 template <std::size_t Depth, typename DataVec, typename IndexVec,
-          typename SizeType>
-inline constexpr bool
-    enable_view<cista::meta_bucket<Depth, DataVec, IndexVec, SizeType>> = true;
+          typename SizeType, bool IsIterator>
+inline constexpr bool enable_view<
+    cista::meta_bucket<Depth, DataVec, IndexVec, SizeType, IsIterator>> = true;
 
 template <std::size_t Depth, typename DataVec, typename IndexVec,
-          typename SizeType>
-inline constexpr bool
-    enable_view<cista::const_meta_bucket<Depth, DataVec, IndexVec, SizeType>> =
-        true;
+          typename SizeType, bool IsIterator>
+inline constexpr bool enable_view<
+    cista::const_meta_bucket<Depth, DataVec, IndexVec, SizeType, IsIterator>> =
+    true;
 }  // namespace ranges
 #endif
 

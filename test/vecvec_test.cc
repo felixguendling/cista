@@ -318,3 +318,56 @@ TEST_CASE("make_vecvec") {
                                cista::raw::vecvec<key, int>>);
   check(from_multimap);
 }
+
+TEST_CASE("vecvec buckets compare contents, iterators positions") {
+  using key = cista::strong<unsigned, struct x_>;
+  auto d = cista::raw::vecvec<key, int>{};
+  d.emplace_back(std::vector<int>{1, 2});
+  d.emplace_back(std::vector<int>{3});
+  d.emplace_back(std::vector<int>{1, 2});
+  auto const& c = d;
+
+  CHECK(d[key{0}] == d[key{2}]);
+  CHECK(d[key{0}] != d[key{1}]);
+  CHECK(c[key{0}] == c[key{2}]);
+  CHECK(c[key{0}] != c[key{1}]);
+
+  CHECK(d.begin() != d.begin() + 2);
+  CHECK(c.begin() + 3 == c.end());
+  CHECK(*(c.begin() + 2) == c[key{0}]);
+
+  auto n = 0U;
+  for (auto const b : c) {
+    n += b.size();
+  }
+  CHECK(n == 5U);
+}
+
+TEST_CASE("paged_vecvec buckets compare contents, iterators positions") {
+  using key = cista::strong<unsigned, struct x_>;
+  using data_t = cista::paged<cista::raw::vector<int>>;
+  using idx_t = cista::raw::vector<data_t::page_t>;
+  auto d = cista::paged_vecvec<idx_t, data_t, key>{};
+  d.emplace_back(std::vector<int>{1, 2});
+  d.emplace_back(std::vector<int>{3});
+  d.emplace_back(std::vector<int>{1, 2});
+  auto const& c = d;
+
+  CHECK(d[key{0}] == d[key{2}]);
+  CHECK(d[key{0}] != d[key{1}]);
+  CHECK(c[key{0}] == c[key{2}]);
+  CHECK(c[key{0}] != c[key{1}]);
+
+  CHECK(d.begin() != d.begin() + 2);
+  CHECK(c.begin() + 3 == c.end());
+  CHECK(*(c.begin() + 2) == c[key{0}]);
+
+  auto n = 0U;
+  for (auto const b : c) {
+    n += b.size();
+  }
+  CHECK(n == 5U);
+
+  auto const empty = cista::paged_vecvec<idx_t, data_t, key>{};
+  CHECK(empty.begin() == empty.end());
+}

@@ -172,3 +172,24 @@ TEST_CASE("nvec ranges test") {
   CHECK(rows_match);
 }
 #endif
+
+TEST_CASE("nvec buckets compare contents, iterators positions") {
+  auto v = cista::raw::nvec<unsigned, unsigned, 2U>{};
+  v.emplace_back(std::vector<std::vector<unsigned>>{{1U, 2U}, {3U}});
+  v.emplace_back(std::vector<std::vector<unsigned>>{{1U, 2U}, {3U}});
+  v.emplace_back(std::vector<std::vector<unsigned>>{{1U, 2U}});
+  auto const& c = v;
+
+  CHECK(v[0U] == v[1U]);
+  CHECK(v[0U] != v[2U]);
+  CHECK(c[0U] == c[1U]);
+  CHECK(c[0U] != c[2U]);
+  CHECK(v[0U][0U] == v[2U][0U]);
+  CHECK(v[0U][0U] != v[0U][1U]);
+  CHECK(v.at(0U, 0U) == v.at(1U, 0U));
+
+  CHECK(v.begin() != v.begin() + 1);
+  CHECK(c.begin() + 3 == c.end());
+  CHECK(*(c.begin() + 1) == c[0U]);
+  CHECK(v[0U].begin() != v[0U].begin() + 1);
+}

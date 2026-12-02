@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cassert>
+#include <algorithm>
 #include <iterator>
 #include <type_traits>
 #include <vector>
@@ -20,7 +21,8 @@ struct basic_vecvec {
   using data_value_type = typename DataVec::value_type;
   using index_value_type = typename IndexVec::value_type;
 
-  struct bucket final {
+  template <bool IsIterator>
+  struct basic_bucket final {
     using value_type = data_value_type;
     using iterator = typename DataVec::iterator;
     using const_iterator = const_iterator_t<DataVec>;
@@ -28,13 +30,17 @@ struct basic_vecvec {
     using iterator_category = std::random_access_iterator_tag;
     using difference_type = std::ptrdiff_t;
     using pointer = std::add_pointer_t<value_type>;
-    using reference = bucket;
+    using reference = basic_bucket<false>;
 
-    CISTA_GPU_COMPAT bucket(basic_vecvec* map, index_value_type const i)
+    CISTA_GPU_COMPAT basic_bucket(basic_vecvec* map, index_value_type const i)
         : map_{map}, i_{to_idx(i)} {}
 
-    friend CISTA_GPU_COMPAT data_value_type* data(bucket b) { return &b[0]; }
-    friend CISTA_GPU_COMPAT index_value_type size(bucket b) { return b.size(); }
+    friend CISTA_GPU_COMPAT data_value_type* data(basic_bucket b) {
+      return &b[0];
+    }
+    friend CISTA_GPU_COMPAT index_value_type size(basic_bucket b) {
+      return b.size();
+    }
 
     CISTA_GPU_COMPAT data_value_type const* data() const {
       return empty() ? nullptr : &front();
@@ -125,46 +131,51 @@ struct basic_vecvec {
     CISTA_GPU_COMPAT const_iterator end() const {
       return map_->data_.begin() + bucket_end_idx();
     }
-    CISTA_GPU_COMPAT friend iterator begin(bucket b) { return b.begin(); }
-    CISTA_GPU_COMPAT friend iterator end(bucket b) { return b.end(); }
+    CISTA_GPU_COMPAT friend iterator begin(basic_bucket b) { return b.begin(); }
+    CISTA_GPU_COMPAT friend iterator end(basic_bucket b) { return b.end(); }
 
-    friend bool operator==(bucket const& a, bucket const& b) {
-      assert(a.map_ == b.map_);
-      return a.i_ == b.i_;
+    friend bool operator==(basic_bucket const& a, basic_bucket const& b) {
+      if constexpr (IsIterator) {
+        assert(a.map_ == b.map_);
+        return a.i_ == b.i_;
+      } else {
+        return std::equal(a.begin(), a.end(), b.begin(), b.end());
+      }
     }
-    friend bool operator!=(bucket const& a, bucket const& b) {
-      assert(a.map_ == b.map_);
-      return a.i_ != b.i_;
+    friend bool operator!=(basic_bucket const& a, basic_bucket const& b) {
+      return !(a == b);
     }
-    CISTA_GPU_COMPAT bucket& operator++() {
+    CISTA_GPU_COMPAT basic_bucket& operator++() {
       ++i_;
       return *this;
     }
-    CISTA_GPU_COMPAT bucket& operator--() {
+    CISTA_GPU_COMPAT basic_bucket& operator--() {
       --i_;
       return *this;
     }
-    CISTA_GPU_COMPAT bucket operator*() const { return *this; }
-    CISTA_GPU_COMPAT bucket& operator+=(difference_type const n) {
+    CISTA_GPU_COMPAT basic_bucket<false> operator*() const {
+      return {map_, i_};
+    }
+    CISTA_GPU_COMPAT basic_bucket& operator+=(difference_type const n) {
       i_ += n;
       return *this;
     }
-    CISTA_GPU_COMPAT bucket& operator-=(difference_type const n) {
+    CISTA_GPU_COMPAT basic_bucket& operator-=(difference_type const n) {
       i_ -= n;
       return *this;
     }
-    CISTA_GPU_COMPAT bucket operator+(difference_type const n) const {
+    CISTA_GPU_COMPAT basic_bucket operator+(difference_type const n) const {
       auto tmp = *this;
       tmp += n;
       return tmp;
     }
-    CISTA_GPU_COMPAT bucket operator-(difference_type const n) const {
+    CISTA_GPU_COMPAT basic_bucket operator-(difference_type const n) const {
       auto tmp = *this;
       tmp -= n;
       return tmp;
     }
-    CISTA_GPU_COMPAT friend difference_type operator-(bucket const& a,
-                                                      bucket const& b) {
+    CISTA_GPU_COMPAT friend difference_type operator-(basic_bucket const& a,
+                                                      basic_bucket const& b) {
       assert(a.map_ == b.map_);
       return a.i_ - b.i_;
     }
@@ -186,7 +197,8 @@ struct basic_vecvec {
     index_value_type i_;
   };
 
-  struct const_bucket final {
+  template <bool IsIterator>
+  struct basic_const_bucket final {
     using value_type = data_value_type;
     using iterator = const_iterator_t<DataVec>;
     using const_iterator = iterator;
@@ -196,14 +208,14 @@ struct basic_vecvec {
     using pointer = std::add_pointer_t<value_type>;
     using reference = std::add_lvalue_reference<value_type>;
 
-    CISTA_GPU_COMPAT const_bucket(basic_vecvec const* map,
-                                  index_value_type const i)
+    CISTA_GPU_COMPAT basic_const_bucket(basic_vecvec const* map,
+                                        index_value_type const i)
         : map_{map}, i_{to_idx(i)} {}
 
-    friend CISTA_GPU_COMPAT data_value_type const* data(const_bucket b) {
+    friend CISTA_GPU_COMPAT data_value_type const* data(basic_const_bucket b) {
       return b.data();
     }
-    friend CISTA_GPU_COMPAT index_value_type size(const_bucket b) {
+    friend CISTA_GPU_COMPAT index_value_type size(basic_const_bucket b) {
       return b.size();
     }
 
@@ -248,10 +260,10 @@ struct basic_vecvec {
     CISTA_GPU_COMPAT const_iterator end() const {
       return map_->data_.begin() + bucket_end_idx();
     }
-    friend CISTA_GPU_COMPAT const_iterator begin(const_bucket const& b) {
+    friend CISTA_GPU_COMPAT const_iterator begin(basic_const_bucket const& b) {
       return b.begin();
     }
-    friend CISTA_GPU_COMPAT const_iterator end(const_bucket const& b) {
+    friend CISTA_GPU_COMPAT const_iterator end(basic_const_bucket const& b) {
       return b.end();
     }
 
@@ -262,43 +274,52 @@ struct basic_vecvec {
       return std::reverse_iterator{begin()};
     }
 
-    friend bool operator==(const_bucket const& a, const_bucket const& b) {
-      assert(a.map_ == b.map_);
-      return a.i_ == b.i_;
+    friend bool operator==(basic_const_bucket const& a,
+                           basic_const_bucket const& b) {
+      if constexpr (IsIterator) {
+        assert(a.map_ == b.map_);
+        return a.i_ == b.i_;
+      } else {
+        return std::equal(a.begin(), a.end(), b.begin(), b.end());
+      }
     }
-    friend bool operator!=(const_bucket const& a, const_bucket const& b) {
-      assert(a.map_ == b.map_);
-      return a.i_ != b.i_;
+    friend bool operator!=(basic_const_bucket const& a,
+                           basic_const_bucket const& b) {
+      return !(a == b);
     }
-    CISTA_GPU_COMPAT const_bucket& operator++() {
+    CISTA_GPU_COMPAT basic_const_bucket& operator++() {
       ++i_;
       return *this;
     }
-    CISTA_GPU_COMPAT const_bucket& operator--() {
+    CISTA_GPU_COMPAT basic_const_bucket& operator--() {
       --i_;
       return *this;
     }
-    CISTA_GPU_COMPAT const_bucket operator*() const { return *this; }
-    CISTA_GPU_COMPAT const_bucket& operator+=(difference_type const n) {
+    CISTA_GPU_COMPAT basic_const_bucket<false> operator*() const {
+      return {map_, static_cast<index_value_type>(i_)};
+    }
+    CISTA_GPU_COMPAT basic_const_bucket& operator+=(difference_type const n) {
       i_ += n;
       return *this;
     }
-    CISTA_GPU_COMPAT const_bucket& operator-=(difference_type const n) {
+    CISTA_GPU_COMPAT basic_const_bucket& operator-=(difference_type const n) {
       i_ -= n;
       return *this;
     }
-    CISTA_GPU_COMPAT const_bucket operator+(difference_type const n) const {
+    CISTA_GPU_COMPAT basic_const_bucket
+    operator+(difference_type const n) const {
       auto tmp = *this;
       tmp += n;
       return tmp;
     }
-    CISTA_GPU_COMPAT const_bucket operator-(difference_type const n) const {
+    CISTA_GPU_COMPAT basic_const_bucket
+    operator-(difference_type const n) const {
       auto tmp = *this;
       tmp -= n;
       return tmp;
     }
-    friend CISTA_GPU_COMPAT difference_type operator-(const_bucket const& a,
-                                                      const_bucket const& b) {
+    friend CISTA_GPU_COMPAT difference_type
+    operator-(basic_const_bucket const& a, basic_const_bucket const& b) {
       assert(a.map_ == b.map_);
       return a.i_ - b.i_;
     }
@@ -318,9 +339,11 @@ struct basic_vecvec {
     basic_vecvec const* map_;
   };
 
+  using bucket = basic_bucket<false>;
+  using const_bucket = basic_const_bucket<false>;
   using value_type = bucket;
-  using iterator = bucket;
-  using const_iterator = const_bucket;
+  using iterator = basic_bucket<true>;
+  using const_iterator = basic_const_bucket<true>;
 
   CISTA_GPU_COMPAT bucket operator[](Key const i) {
     return bucket{this, to_idx(i)};
@@ -408,22 +431,22 @@ struct basic_vecvec {
   }
 
   CISTA_GPU_COMPAT
-  bucket begin() { return bucket{this, 0U}; }
+  iterator begin() { return iterator{this, 0U}; }
   CISTA_GPU_COMPAT
-  bucket end() { return bucket{this, size()}; }
+  iterator end() { return iterator{this, size()}; }
   CISTA_GPU_COMPAT
-  const_bucket begin() const { return const_bucket{this, 0U}; }
+  const_iterator begin() const { return const_iterator{this, 0U}; }
   CISTA_GPU_COMPAT
-  const_bucket end() const { return const_bucket{this, size()}; }
+  const_iterator end() const { return const_iterator{this, size()}; }
 
   CISTA_GPU_COMPAT
-  friend bucket begin(basic_vecvec& m) { return m.begin(); }
+  friend iterator begin(basic_vecvec& m) { return m.begin(); }
   CISTA_GPU_COMPAT
-  friend bucket end(basic_vecvec& m) { return m.end(); }
+  friend iterator end(basic_vecvec& m) { return m.end(); }
   CISTA_GPU_COMPAT
-  friend const_bucket begin(basic_vecvec const& m) { return m.begin(); }
+  friend const_iterator begin(basic_vecvec const& m) { return m.begin(); }
   CISTA_GPU_COMPAT
-  friend const_bucket end(basic_vecvec const& m) { return m.end(); }
+  friend const_iterator end(basic_vecvec const& m) { return m.end(); }
 
   DataVec data_;
   IndexVec bucket_starts_;
