@@ -284,7 +284,7 @@ void serialize(Ctx& c, generic_cstring<Ptr> const* origin, offset_t const pos) {
   if (!origin->is_owning()) {
     buf = origin->str();
     data = buf.data();
-    size = buf.size();
+    size = static_cast<decltype(size)>(buf.size());
   }
   auto capacity = size + 1;
 
@@ -838,6 +838,41 @@ void recurse(Ctx&, basic_vector<T, Ptr, Indexed, TemplateSizeType>* el,
   }
 }
 
+// --- CSTRING ---
+// (Before, a cstring had no loading hooks at all: its heap pointer was never
+// checked, and big-endian buffers kept the byte-swapped size.)
+template <typename Ctx, typename Ptr>
+void convert_endian_and_ptr(Ctx const& c, generic_cstring<Ptr>* el) {
+  if (!el->is_short()) {
+    deserialize(c, &el->h_.ptr_);
+    c.convert_endian(el->h_.size_);
+  }
+}
+
+template <typename Ctx, typename Ptr>
+void check_state(Ctx const& c, generic_cstring<Ptr>* el) {
+  if (!el->is_short()) {
+    c.require(el->h_.ptr_ != nullptr, "cstring: heap mode needs data");
+    // The serializer writes the characters and a terminating zero.
+    c.check_ptr(el->h_.ptr_,
+                checked_addition(static_cast<std::size_t>(el->h_.size_),
+                                 std::size_t{1U}));
+    c.check_bool(el->h_.self_allocated_);
+    c.require(!el->h_.self_allocated_, "cstring self-allocated");
+    c.require(el->h_.ptr_[el->h_.size_] == '\0', "cstring terminator");
+  }
+}
+
+template <typename Ctx, typename Ptr>
+void convert_endian_and_ptr(Ctx const& c, basic_cstring<Ptr>* el) {
+  convert_endian_and_ptr(c, static_cast<generic_cstring<Ptr>*>(el));
+}
+
+template <typename Ctx, typename Ptr>
+void check_state(Ctx const& c, basic_cstring<Ptr>* el) {
+  check_state(c, static_cast<generic_cstring<Ptr>*>(el));
+}
+
 // --- STRING ---
 template <typename Ctx, typename Ptr>
 void convert_endian_and_ptr(Ctx const& c, generic_string<Ptr>* el) {
@@ -1037,7 +1072,10 @@ void recurse(Ctx&, array<T, Size>* el, Fn&& fn) {
 }
 
 // --- VARIANT<T...> ---
-template <typename Ctx, typename Fn, typename... T>
+// (This overload had an extra template parameter Fn that cannot be deduced,
+// so it was never selected. The index is one byte for up to 255 types, so
+// this changes nothing in practice.)
+template <typename Ctx, typename... T>
 void convert_endian_and_ptr(Ctx const& c, variant<T...>* el) {
   c.convert_endian(el->idx_);
 }
