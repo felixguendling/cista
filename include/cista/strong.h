@@ -127,19 +127,19 @@ struct strong {
     }
   }
 
-  constexpr bool operator==(strong const& o) const { return v_ == o.v_; }
-  constexpr bool operator!=(strong const& o) const { return v_ != o.v_; }
-  constexpr bool operator<=(strong const& o) const { return v_ <= o.v_; }
-  constexpr bool operator>=(strong const& o) const { return v_ >= o.v_; }
-  constexpr bool operator<(strong const& o) const { return v_ < o.v_; }
-  constexpr bool operator>(strong const& o) const { return v_ > o.v_; }
+  constexpr bool operator==(strong const o) const { return v_ == o.v_; }
+  constexpr bool operator!=(strong const o) const { return v_ != o.v_; }
+  constexpr bool operator<=(strong const o) const { return v_ <= o.v_; }
+  constexpr bool operator>=(strong const o) const { return v_ >= o.v_; }
+  constexpr bool operator<(strong const o) const { return v_ < o.v_; }
+  constexpr bool operator>(strong const o) const { return v_ > o.v_; }
 
-  constexpr bool operator==(T const& o) const { return v_ == o; }
-  constexpr bool operator!=(T const& o) const { return v_ != o; }
-  constexpr bool operator<=(T const& o) const { return v_ <= o; }
-  constexpr bool operator>=(T const& o) const { return v_ >= o; }
-  constexpr bool operator<(T const& o) const { return v_ < o; }
-  constexpr bool operator>(T const& o) const { return v_ > o; }
+  constexpr bool operator==(T const o) const { return v_ == o; }
+  constexpr bool operator!=(T const o) const { return v_ != o; }
+  constexpr bool operator<=(T const o) const { return v_ <= o; }
+  constexpr bool operator>=(T const o) const { return v_ >= o; }
+  constexpr bool operator<(T const o) const { return v_ < o; }
+  constexpr bool operator>(T const o) const { return v_ > o; }
 
   constexpr explicit operator T const&() const& noexcept { return v_; }
 
