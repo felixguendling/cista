@@ -101,11 +101,11 @@ struct paged_vecvec {
     }
     basic_const_bucket<false> operator*() { return {pv_, i_}; }
     basic_const_bucket& operator+=(difference_type const n) {
-      i_ += n;
+      i_ += static_cast<base_t<decltype(i_)>>(n);
       return *this;
     }
     basic_const_bucket& operator-=(difference_type const n) {
-      i_ -= n;
+      i_ -= static_cast<base_t<decltype(i_)>>(n);
       return *this;
     }
     basic_const_bucket operator+(difference_type const n) const {
@@ -251,11 +251,11 @@ struct paged_vecvec {
     }
     basic_bucket<false> operator*() { return {pv_, i_}; }
     basic_bucket& operator+=(difference_type const n) {
-      i_ += n;
+      i_ += static_cast<base_t<decltype(i_)>>(n);
       return *this;
     }
     basic_bucket& operator-=(difference_type const n) {
-      i_ -= n;
+      i_ -= static_cast<base_t<decltype(i_)>>(n);
       return *this;
     }
     basic_bucket operator+(difference_type const n) const {

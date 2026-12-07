@@ -137,7 +137,7 @@ TEST_CASE("nvec iterator traits") {
   check(std::as_const(w)[0U], {2U, 1U});
 }
 
-#if defined(__cpp_lib_ranges)
+#if defined(__cpp_lib_ranges_zip)
 TEST_CASE("nvec ranges test") {
   auto x = cista::raw::nvec<unsigned, unsigned, 3U>{};
   auto y = cista::raw::nvec<unsigned, unsigned, 2U>{};

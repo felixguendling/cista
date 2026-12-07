@@ -108,11 +108,11 @@ struct const_bucket final {
     return tmp;
   }
   const_bucket& operator+=(difference_type const n) {
-    i_ += n;
+    i_ += static_cast<base_t<decltype(i_)>>(n);
     return *this;
   }
   const_bucket& operator-=(difference_type const n) {
-    i_ -= n;
+    i_ -= static_cast<base_t<decltype(i_)>>(n);
     return *this;
   }
   const_bucket operator+(difference_type const n) const {
@@ -259,11 +259,11 @@ struct bucket final {
     return tmp;
   }
   bucket& operator+=(difference_type const n) {
-    i_ += n;
+    i_ += static_cast<base_t<decltype(i_)>>(n);
     return *this;
   }
   bucket& operator-=(difference_type const n) {
-    i_ -= n;
+    i_ -= static_cast<base_t<decltype(i_)>>(n);
     return *this;
   }
   bucket operator+(difference_type const n) const {
@@ -353,11 +353,11 @@ struct const_meta_bucket {
     return tmp;
   }
   const_meta_bucket& operator+=(difference_type const n) {
-    i_ += n;
+    i_ += static_cast<base_t<decltype(i_)>>(n);
     return *this;
   }
   const_meta_bucket& operator-=(difference_type const n) {
-    i_ -= n;
+    i_ -= static_cast<base_t<decltype(i_)>>(n);
     return *this;
   }
   const_meta_bucket operator+(difference_type const n) const {
@@ -470,11 +470,11 @@ struct meta_bucket {
     return tmp;
   }
   meta_bucket& operator+=(difference_type const n) {
-    i_ += n;
+    i_ += static_cast<base_t<decltype(i_)>>(n);
     return *this;
   }
   meta_bucket& operator-=(difference_type const n) {
-    i_ -= n;
+    i_ -= static_cast<base_t<decltype(i_)>>(n);
     return *this;
   }
   meta_bucket operator+(difference_type const n) const {
