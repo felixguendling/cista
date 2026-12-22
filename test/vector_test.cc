@@ -1,3 +1,4 @@
+#include <cstdint>
 #include <any>
 #include <array>
 #include <memory>
@@ -470,4 +471,16 @@ TEST_CASE("copy and move with allocator keep all elements") {
   auto a = vec{1, 2, 3};
   CHECK(vec(a, vec::allocator_type{}).size() == 3U);
   CHECK(vec(std::move(a), vec::allocator_type{}).size() == 3U);
+}
+
+TEST_CASE("growth beyond the largest power of two of size_type") {
+  using vec = cista::basic_vector<int, cista::raw::ptr, false, std::uint8_t>;
+
+  auto v = vec{};
+  for (auto i = 0; i != 255; ++i) {
+    v.push_back(i);
+  }
+  CHECK(v.size() == 255U);
+  CHECK(v.front() == 0);
+  CHECK(v.back() == 254);
 }

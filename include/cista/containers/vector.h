@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <algorithm>
+#include <limits>
 #include <memory>
 #include <ostream>
 #include <type_traits>
@@ -372,6 +373,9 @@ struct basic_vector {
     }
 
     auto next_size = next_power_of_two(new_size);
+    if (next_size < new_size) {
+      next_size = std::numeric_limits<size_type>::max();
+    }
     auto num_bytes = static_cast<std::size_t>(next_size) * sizeof(T);
     auto mem_buf = static_cast<T*>(std::malloc(num_bytes));  // NOLINT
     if (mem_buf == nullptr) {
