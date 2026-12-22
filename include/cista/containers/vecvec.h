@@ -210,7 +210,7 @@ struct basic_vecvec {
 
     CISTA_GPU_COMPAT basic_const_bucket(basic_vecvec const* map,
                                         index_value_type const i)
-        : map_{map}, i_{to_idx(i)} {}
+        : i_{to_idx(i)}, map_{map} {}
 
     friend CISTA_GPU_COMPAT data_value_type const* data(basic_const_bucket b) {
       return b.data();
