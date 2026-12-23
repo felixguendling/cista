@@ -1,5 +1,6 @@
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <utility>
 
@@ -96,3 +97,37 @@ TEST_CASE("mmap copy on write rejects resize and reserve") {
 
   CHECK(std::remove(FILENAME) == 0);
 }
+
+#if defined(__linux__)
+// Scenario: a writable mapping grows to 1 MiB and then shrinks to 1 byte, so
+// the mapping stays 1 MiB large while only 1 byte is used. The destructor has
+// to unmap all of it (not only the used byte, which would leave the tail
+// mapped until exit and keep the file alive after it is removed) and truncate
+// the file to the used size.
+TEST_CASE("mmap destructor unmaps the whole mapping") {
+  constexpr auto const FILENAME = "mmap_unmap_whole_mapping.bin";
+
+  std::remove(FILENAME);
+  {
+    auto mapped = cista::mmap{FILENAME, cista::mmap::protection::WRITE};
+    mapped.resize(1U << 20U);
+    mapped.resize(1U);
+  }
+
+  // The file is truncated to the used size.
+  CHECK(cista::file{FILENAME, "r"}.size() == 1U);
+
+  // No mapping of the file is left: /proc/self/maps lists every mapped file
+  // with its canonical path.
+  auto const path = std::filesystem::canonical(FILENAME).string();
+  auto maps = std::ifstream{"/proc/self/maps"};
+  auto line = std::string{};
+  auto still_mapped = false;
+  while (std::getline(maps, line)) {
+    still_mapped = still_mapped || line.find(path) != std::string::npos;
+  }
+  CHECK(!still_mapped);
+
+  CHECK(std::remove(FILENAME) == 0);
+}
+#endif

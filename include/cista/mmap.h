@@ -69,8 +69,8 @@ struct mmap {
   ~mmap() {
     if (addr_ != nullptr) {
       sync();
-      size_ = used_size_;
       unmap();
+      size_ = used_size_;
       if (size_ != f_.size() && prot_ != protection::TMPFILE) {
         resize_file();
       }
