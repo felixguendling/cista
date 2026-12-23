@@ -157,11 +157,11 @@ struct basic_vecvec {
       return {map_, i_};
     }
     CISTA_GPU_COMPAT basic_bucket& operator+=(difference_type const n) {
-      i_ += n;
+      i_ += static_cast<index_value_type>(n);
       return *this;
     }
     CISTA_GPU_COMPAT basic_bucket& operator-=(difference_type const n) {
-      i_ -= n;
+      i_ -= static_cast<index_value_type>(n);
       return *this;
     }
     CISTA_GPU_COMPAT basic_bucket operator+(difference_type const n) const {
@@ -210,7 +210,7 @@ struct basic_vecvec {
 
     CISTA_GPU_COMPAT basic_const_bucket(basic_vecvec const* map,
                                         index_value_type const i)
-        : i_{to_idx(i)}, map_{map} {}
+        : map_{map}, i_{to_idx(i)} {}
 
     friend CISTA_GPU_COMPAT data_value_type const* data(basic_const_bucket b) {
       return b.data();
@@ -297,14 +297,14 @@ struct basic_vecvec {
       return *this;
     }
     CISTA_GPU_COMPAT basic_const_bucket<false> operator*() const {
-      return {map_, static_cast<index_value_type>(i_)};
+      return {map_, i_};
     }
     CISTA_GPU_COMPAT basic_const_bucket& operator+=(difference_type const n) {
-      i_ += static_cast<std::size_t>(n);
+      i_ += static_cast<index_value_type>(n);
       return *this;
     }
     CISTA_GPU_COMPAT basic_const_bucket& operator-=(difference_type const n) {
-      i_ -= n;
+      i_ -= static_cast<index_value_type>(n);
       return *this;
     }
     CISTA_GPU_COMPAT basic_const_bucket
@@ -336,8 +336,8 @@ struct basic_vecvec {
       return bucket_begin_idx() + i < bucket_end_idx();
     }
 
-    std::size_t i_;
     basic_vecvec const* map_;
+    index_value_type i_;
   };
 
   using bucket = basic_bucket<false>;

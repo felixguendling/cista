@@ -203,3 +203,34 @@ TEST_CASE("u32string serialization endian long") {
 
   CHECK(*serialized_be == U32STR_LONG_CORNER_CASE);
 }
+
+TEST_CASE("cista::cstring big endian and checks") {
+  struct holder {
+    cista::offset::cstring a;
+    cista::offset::cstring b;
+  };
+  auto h = holder{};
+  h.a = "short";
+  h.b = "a cstring that is long enough to need the heap";
+
+  constexpr auto const BE = cista::mode::SERIALIZE_BIG_ENDIAN;
+  auto be = cista::serialize<BE>(h);
+  auto const* l = cista::deserialize<holder, BE>(be);
+  CHECK(l->a.view() == "short");
+  CHECK(l->b.size() == h.b.size());
+  CHECK(l->b.view() == h.b.view());
+
+  auto buf = cista::serialize(h);
+  CHECK_NOTHROW(cista::deserialize<holder>(buf));
+
+  // The heap pointer of b points behind the end of the buffer.
+  auto bad = buf;
+  auto const ptr_at = offsetof(holder, b);
+  bad[ptr_at + 7U] = 0x7F;
+  CHECK_THROWS(cista::deserialize<holder>(bad));
+
+  // The terminating zero is missing.
+  auto no_zero = buf;
+  no_zero[no_zero.size() - 1U] = 'x';
+  CHECK_THROWS(cista::deserialize<holder>(no_zero));
+}

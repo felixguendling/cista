@@ -105,7 +105,7 @@ struct paged_vecvec {
       return *this;
     }
     basic_const_bucket& operator-=(difference_type const n) {
-      i_ -= n;
+      i_ -= static_cast<base_t<Key>>(n);
       return *this;
     }
     basic_const_bucket operator+(difference_type const n) const {
@@ -255,7 +255,7 @@ struct paged_vecvec {
       return *this;
     }
     basic_bucket& operator-=(difference_type const n) {
-      i_ -= n;
+      i_ -= static_cast<base_t<Key>>(n);
       return *this;
     }
     basic_bucket operator+(difference_type const n) const {
