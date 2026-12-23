@@ -65,54 +65,54 @@ struct strong {
     return cpy;
   }
 
-  constexpr strong operator+(strong const& s) const {
+  constexpr strong operator+(strong const s) const {
     return strong{static_cast<value_t>(v_ + s.v_)};
   }
-  constexpr strong operator-(strong const& s) const {
+  constexpr strong operator-(strong const s) const {
     return strong{static_cast<value_t>(v_ - s.v_)};
   }
-  constexpr strong operator*(strong const& s) const {
+  constexpr strong operator*(strong const s) const {
     return strong{static_cast<value_t>(v_ * s.v_)};
   }
-  constexpr strong operator/(strong const& s) const {
+  constexpr strong operator/(strong const s) const {
     return strong{static_cast<value_t>(v_ / s.v_)};
   }
-  constexpr strong operator+(T const& i) const {
+  constexpr strong operator+(T const i) const {
     return strong{static_cast<value_t>(v_ + i)};
   }
-  constexpr strong operator-(T const& i) const {
+  constexpr strong operator-(T const i) const {
     return strong{static_cast<value_t>(v_ - i)};
   }
-  constexpr strong operator*(T const& i) const {
+  constexpr strong operator*(T const i) const {
     return strong{static_cast<value_t>(v_ * i)};
   }
-  constexpr strong operator/(T const& i) const {
+  constexpr strong operator/(T const i) const {
     return strong{static_cast<value_t>(v_ / i)};
   }
 
-  constexpr strong& operator+=(T const& i) {
+  constexpr strong& operator+=(T const i) {
     v_ += i;
     return *this;
   }
-  constexpr strong& operator-=(T const& i) {
+  constexpr strong& operator-=(T const i) {
     v_ -= i;
     return *this;
   }
 
-  constexpr strong operator>>(T const& i) const {
+  constexpr strong operator>>(T const i) const {
     return strong{static_cast<value_t>(v_ >> i)};
   }
-  constexpr strong operator<<(T const& i) const {
+  constexpr strong operator<<(T const i) const {
     return strong{static_cast<value_t>(v_ << i)};
   }
-  constexpr strong operator>>(strong const& o) const { return v_ >> o.v_; }
-  constexpr strong operator<<(strong const& o) const { return v_ << o.v_; }
+  constexpr strong operator>>(strong const o) const { return v_ >> o.v_; }
+  constexpr strong operator<<(strong const o) const { return v_ << o.v_; }
 
-  constexpr strong& operator|=(strong const& o) {
+  constexpr strong& operator|=(strong const o) {
     v_ |= o.v_;
     return *this;
   }
-  constexpr strong& operator&=(strong const& o) {
+  constexpr strong& operator&=(strong const o) {
     v_ &= o.v_;
     return *this;
   }
@@ -127,19 +127,19 @@ struct strong {
     }
   }
 
-  constexpr bool operator==(strong const& o) const { return v_ == o.v_; }
-  constexpr bool operator!=(strong const& o) const { return v_ != o.v_; }
-  constexpr bool operator<=(strong const& o) const { return v_ <= o.v_; }
-  constexpr bool operator>=(strong const& o) const { return v_ >= o.v_; }
-  constexpr bool operator<(strong const& o) const { return v_ < o.v_; }
-  constexpr bool operator>(strong const& o) const { return v_ > o.v_; }
+  constexpr bool operator==(strong const o) const { return v_ == o.v_; }
+  constexpr bool operator!=(strong const o) const { return v_ != o.v_; }
+  constexpr bool operator<=(strong const o) const { return v_ <= o.v_; }
+  constexpr bool operator>=(strong const o) const { return v_ >= o.v_; }
+  constexpr bool operator<(strong const o) const { return v_ < o.v_; }
+  constexpr bool operator>(strong const o) const { return v_ > o.v_; }
 
-  constexpr bool operator==(T const& o) const { return v_ == o; }
-  constexpr bool operator!=(T const& o) const { return v_ != o; }
-  constexpr bool operator<=(T const& o) const { return v_ <= o; }
-  constexpr bool operator>=(T const& o) const { return v_ >= o; }
-  constexpr bool operator<(T const& o) const { return v_ < o; }
-  constexpr bool operator>(T const& o) const { return v_ > o; }
+  constexpr bool operator==(T const o) const { return v_ == o; }
+  constexpr bool operator!=(T const o) const { return v_ != o; }
+  constexpr bool operator<=(T const o) const { return v_ <= o; }
+  constexpr bool operator>=(T const o) const { return v_ >= o; }
+  constexpr bool operator<(T const o) const { return v_ < o; }
+  constexpr bool operator>(T const o) const { return v_ > o; }
 
   constexpr explicit operator T const&() const& noexcept { return v_; }
 
