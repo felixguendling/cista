@@ -839,8 +839,6 @@ void recurse(Ctx&, basic_vector<T, Ptr, Indexed, TemplateSizeType>* el,
 }
 
 // --- CSTRING ---
-// (Before, a cstring had no loading hooks at all: its heap pointer was never
-// checked, and big-endian buffers kept the byte-swapped size.)
 template <typename Ctx, typename Ptr>
 void convert_endian_and_ptr(Ctx const& c, generic_cstring<Ptr>* el) {
   if (!el->is_short()) {
@@ -1072,9 +1070,6 @@ void recurse(Ctx&, array<T, Size>* el, Fn&& fn) {
 }
 
 // --- VARIANT<T...> ---
-// (This overload had an extra template parameter Fn that cannot be deduced,
-// so it was never selected. The index is one byte for up to 255 types, so
-// this changes nothing in practice.)
 template <typename Ctx, typename... T>
 void convert_endian_and_ptr(Ctx const& c, variant<T...>* el) {
   c.convert_endian(el->idx_);
