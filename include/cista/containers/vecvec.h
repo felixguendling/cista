@@ -327,14 +327,10 @@ struct basic_vecvec {
 
   private:
     CISTA_GPU_COMPAT std::size_t bucket_begin_idx() const {
-      return to_idx(
-          map_->bucket_starts_[static_cast<typename IndexVec::access_type>(
-              i_)]);
+      return to_idx(map_->bucket_starts_.data()[i_]);
     }
     CISTA_GPU_COMPAT std::size_t bucket_end_idx() const {
-      return to_idx(
-          map_->bucket_starts_[static_cast<typename IndexVec::access_type>(i_ +
-                                                                           1)]);
+      return to_idx(map_->bucket_starts_.data()[i_ + 1]);
     }
     CISTA_GPU_COMPAT bool is_inside_bucket(std::size_t const i) const {
       return bucket_begin_idx() + i < bucket_end_idx();
