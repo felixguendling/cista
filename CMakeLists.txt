@@ -334,6 +334,8 @@ if ("${CMAKE_CXX_COMPILER_ID}" STREQUAL "Clang" OR
   message(STATUS "Cista fuzzing enabled")
   set(cista-fuzz-targets "")
   file(GLOB_RECURSE fuzz-files fuzz/*.cc)
+  # Needs annotations, which Clang cannot parse.
+  list(FILTER fuzz-files EXCLUDE REGEX "/extension_types\\.cc$")
   foreach(fuzz-file ${fuzz-files})
     get_filename_component(test-name ${fuzz-file} NAME_WE)
 
@@ -368,6 +370,42 @@ if ("${CMAKE_CXX_COMPILER_ID}" STREQUAL "Clang" OR
 
   add_custom_target(cista-fuzz)
   add_dependencies(cista-fuzz ${cista-fuzz-targets})
+endif()
+
+if ("${CMAKE_CXX_COMPILER_ID}" STREQUAL "GNU" AND cista-reflection-flags)
+  # libFuzzer needs Clang, the reflection engine needs GCC: replay the fuzz
+  # entry points with the engine on seeds and deterministic mutations.
+  set(cista-fuzz-replay-runs "")
+  file(GLOB fuzz-files fuzz/*.cc)
+  foreach(fuzz-file ${fuzz-files})
+    get_filename_component(test-name ${fuzz-file} NAME_WE)
+    add_executable(cista-fuzz-${test-name}-replay EXCLUDE_FROM_ALL ${fuzz-file}
+      tools/fuzz/replay_main.cc fuzz/dependencies/rtree_c/rtree_c.c)
+    target_link_libraries(cista-fuzz-${test-name}-replay cista -fsanitize=address,undefined)
+    target_compile_options(cista-fuzz-${test-name}-replay PRIVATE
+      $<$<COMPILE_LANGUAGE:CXX>:${cista-reflection-flags}> -fsanitize=address,undefined -g)
+    cista_pin_standard(cista-fuzz-${test-name}-replay 26)
+
+    add_executable(cista-fuzz-${test-name}-replay-seed EXCLUDE_FROM_ALL ${fuzz-file}
+      fuzz/dependencies/rtree_c/rtree_c.c)
+    target_link_libraries(cista-fuzz-${test-name}-replay-seed cista)
+    target_compile_definitions(cista-fuzz-${test-name}-replay-seed PRIVATE GENERATE_SEED)
+    target_compile_options(cista-fuzz-${test-name}-replay-seed PRIVATE
+      $<$<COMPILE_LANGUAGE:CXX>:${cista-reflection-flags}>)
+    cista_pin_standard(cista-fuzz-${test-name}-replay-seed 26)
+
+    set(seed ${CMAKE_CURRENT_BINARY_DIR}/fuzz-replay-${test-name}.bin)
+    add_custom_target(cista-fuzz-${test-name}-replay-run
+      DEPENDS cista-fuzz-${test-name}-replay cista-fuzz-${test-name}-replay-seed
+      COMMAND ${CMAKE_COMMAND} -E remove -f ${seed}
+      COMMAND cista-fuzz-${test-name}-replay-seed ${seed}
+      COMMAND ${CMAKE_COMMAND} -E touch ${seed}
+      COMMAND cista-fuzz-${test-name}-replay --mutate 5000 ${seed}
+      VERBATIM)
+    list(APPEND cista-fuzz-replay-runs cista-fuzz-${test-name}-replay-run)
+  endforeach()
+  add_custom_target(cista-fuzz-replay)
+  add_dependencies(cista-fuzz-replay ${cista-fuzz-replay-runs})
 endif()
 
 add_library(cista::cista ALIAS cista)
