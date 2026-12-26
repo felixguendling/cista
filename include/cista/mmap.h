@@ -63,8 +63,11 @@ struct mmap {
                                        : file{path, fopen_mode(prot)}},
         prot_{prot},
         size_{f_.size()},
-        used_size_{f_.size()},
-        addr_{size_ == 0U ? nullptr : map()} {}
+        used_size_{f_.size()} {
+    if (size_ != 0U) {
+      addr_ = map();
+    }
+  }
 
   ~mmap() {
     if (addr_ != nullptr) {
