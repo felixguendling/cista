@@ -102,3 +102,47 @@ TEST_CASE("automatic hashing and equality check") {
     CHECK(k.at(0).i_ == v - 3);
   }
 }
+
+// A char array is compared with a string up to its first '\0': it has to hash
+// like that string, or a lookup with it finds nothing.
+TEST_CASE("a char array hashes like the string that it holds") {
+  auto const expected = cista::hashing<data::string>{}(data::string{"abc"});
+  CHECK(cista::hashing<char const[4]>{}("abc") == expected);
+
+  char buffer[16] = "abc";  // with room to spare
+  CHECK(cista::hashing<char[16]>{}(buffer) == expected);
+
+  char const full[3] = {'a', 'b', 'c'};  // no '\0': all of it
+  CHECK(cista::hashing<char const[3]>{}(full) == expected);
+
+  char const empty[8] = "";
+  CHECK(cista::hashing<char const[8]>{}(empty) ==
+        cista::hashing<data::string>{}(data::string{""}));
+
+  auto m = data::hash_map<data::string, int>{};
+  m[data::string{"abc"}] = 1;
+  m[data::string{""}] = 2;
+  CHECK(m.find("abc") != m.end());
+  CHECK(m.find(buffer) != m.end());
+  CHECK(m.find("") != m.end());
+  CHECK(m.find(empty) != m.end());
+  buffer[2] = 'x';
+  CHECK(m.find(buffer) == m.end());
+}
+
+#if CISTA_HAS_REFLECTION || CISTA_HAS_BINDING_PACKS
+
+// The same for a char array that is a member (the C++26 backends read C-array
+// members).
+struct with_name {
+  char name_[16];
+};
+
+TEST_CASE("a char array member hashes like the array itself") {
+  auto const x = with_name{"abc"};
+  CHECK(cista::hashing<with_name>{}(x) == cista::hashing<char[16]>{}(x.name_));
+  CHECK(cista::hashing<with_name>{}(x) ==
+        cista::hashing<data::string>{}(data::string{"abc"}));
+}
+
+#endif

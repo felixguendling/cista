@@ -45,6 +45,12 @@ struct is_optional : std::false_type {};
 template <typename T>
 struct is_optional<std::optional<T>> : std::true_type {};
 
+// Hashes a member or an element. C arrays do not decay to a pointer: a char
+// array hashes like the string it holds (up to its size), every other array
+// element by element, like cista::array.
+template <typename T>
+constexpr hash_t hash_element(T const& el, hash_t const seed);
+
 }  // namespace detail
 
 template <typename T>
@@ -99,7 +105,9 @@ struct hashing {
     } else if constexpr (is_pointer_v<Type>) {
       return hash_combine(seed, reinterpret_cast<intptr_t>(ptr_cast(el)));
     } else if constexpr (is_char_array_v<Type>) {
-      return hash(std::string_view{el, sizeof(el) - 1U}, seed);
+      // The string that the array holds, like a char array member, and like
+      // the comparison with a string, which stops at the first '\0', too.
+      return detail::hash_element(el, seed);
     } else if constexpr (is_string_like_v<Type>) {
       using std::begin;
       using std::end;
@@ -118,13 +126,14 @@ struct hashing {
     } else if constexpr (is_iterable_v<Type>) {
       auto h = hash_combine(seed, 13000815972264588554ULL);
       for (auto const& v : el) {
-        h = hashing<std::decay_t<decltype(v)>>()(v, h);
+        h = detail::hash_element(v, h);
       }
       return h;
     } else if constexpr (to_tuple_works_v<Type>) {
       auto h = seed;
-      for_each_field(el, [&h](auto&& f) {
-        h = hashing<std::decay_t<decltype(f)>>{}(f, h);
+      for_each_field(el, [&h](auto&& f) { h = detail::hash_element(f, h); });
+      detail::for_each_bit_field_value(el, [&h](auto const v) {
+        h = hashing<std::decay_t<decltype(v)>>{}(v, h);
       });
       return h;
     } else if constexpr (is_strong_v<Type>) {
@@ -137,6 +146,31 @@ struct hashing {
     }
   }
 };
+
+namespace detail {
+
+template <typename T>
+constexpr hash_t hash_element(T const& el, hash_t const seed) {
+  if constexpr (is_char_array_v<T>) {
+    auto n = std::size_t{0U};
+    while (n != std::extent_v<T> && el[n] != '\0') {
+      ++n;
+    }
+    // Like a string, which has a hash of its own if it is empty.
+    return n == 0U ? hash_combine(seed, 4103837467515670910ULL)
+                   : hash(std::string_view{el, n}, seed);
+  } else if constexpr (std::is_array_v<T>) {
+    auto h = hash_combine(seed, 13000815972264588554ULL);
+    for (auto const& v : el) {
+      h = hash_element(v, h);
+    }
+    return h;
+  } else {
+    return hashing<std::decay_t<T>>{}(el, seed);
+  }
+}
+
+}  // namespace detail
 
 template <typename Rep, typename Period>
 struct hashing<std::chrono::duration<Rep, Period>> {
