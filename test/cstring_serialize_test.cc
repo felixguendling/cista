@@ -234,3 +234,32 @@ TEST_CASE("cista::cstring big endian and checks") {
   no_zero[no_zero.size() - 1U] = 'x';
   CHECK_THROWS(cista::deserialize<holder>(no_zero));
 }
+
+TEST_CASE("wide strings after an odd number of bytes") {
+  // The characters of u16 / u32 strings are aligned in the buffer, so that
+  // they pass the alignment check on load wherever they end up.
+  struct holder {
+    cista::offset::string odd;  // 21 characters on the heap
+    cista::offset::u16string u16;
+    cista::offset::u32string u32;
+  };
+  auto h = holder{};
+  h.odd = "twenty-one characters";
+  h.u16 = u"a wide string that needs the heap";
+  h.u32 = U"another wide string that needs the heap";
+  auto const buf = cista::serialize(h);
+  auto const* l = cista::deserialize<holder>(buf);
+  CHECK(l->odd == h.odd);
+  CHECK(l->u16 == h.u16);
+  CHECK(l->u32 == h.u32);
+  CHECK(reinterpret_cast<std::uintptr_t>(l->u16.data()) % alignof(char16_t) ==
+        0U);
+  CHECK(reinterpret_cast<std::uintptr_t>(l->u32.data()) % alignof(char32_t) ==
+        0U);
+
+  constexpr auto const BE = cista::mode::SERIALIZE_BIG_ENDIAN;
+  auto be = cista::serialize<BE>(h);
+  auto const* lb = cista::deserialize<holder, BE>(be);
+  CHECK(lb->u16 == h.u16);
+  CHECK(lb->u32 == h.u32);
+}

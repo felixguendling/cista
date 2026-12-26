@@ -238,8 +238,12 @@ void serialize(Ctx& c, generic_string<Ptr> const* origin, offset_t const pos) {
   auto const start =
       (origin->h_.ptr_ == nullptr)
           ? NULLPTR_OFFSET
+          // Aligned for the character type: before, wide characters could
+          // land on an odd offset and the buffer failed the alignment check
+          // on load. (No change for char: alignment 1.)
           : c.write(origin->data(),
-                    origin->size() * sizeof(typename Type::CharT));
+                    origin->size() * sizeof(typename Type::CharT),
+                    std::alignment_of_v<typename Type::CharT>);
   if (start != NULLPTR_OFFSET) {
     str_convert_endian(c, start, origin->data(),
                        static_cast<offset_t>(origin->size()));
