@@ -51,6 +51,12 @@ option(CISTA_GENERATE_TO_TUPLE "generate include/cista/reflection/to_tuple.h" OF
 option(CISTA_USE_MIMALLOC "compile with mimalloc support" OFF)
 option(CISTA_64BIT_OFFSET "64bit cista::offset_t on 32bit platforms to exchange buffers with 64bit programs" OFF)
 set(CISTA_HASH "FNV1A" CACHE STRING "Options: FNV1A XXH3 WYHASH WYHASH_FASTEST")
+set(CISTA_REFLECTION "AUTO" CACHE STRING
+    "C++26 static reflection backend (AUTO, ON, OFF). OFF defines CISTA_NO_REFLECTION.")
+set_property(CACHE CISTA_REFLECTION PROPERTY STRINGS AUTO ON OFF)
+set(CISTA_BINDING_PACKS "AUTO" CACHE STRING
+    "C++26 structured binding pack backend (AUTO, ON, OFF). OFF defines CISTA_NO_BINDING_PACKS.")
+set_property(CACHE CISTA_BINDING_PACKS PROPERTY STRINGS AUTO ON OFF)
 
 add_library(cista INTERFACE)
 if (CISTA_HASH STREQUAL "XXH3")
@@ -77,6 +83,90 @@ target_include_directories(cista SYSTEM INTERFACE
   $<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/include>
   $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 target_compile_features(cista INTERFACE cxx_std_17)
+
+# ---- C++26 backends ------------------------------------------------------------
+# The library target stays at C++17 and never gets -freflection: consumers
+# choose their standard and flags. The CISTA_NO_* switches are part of the
+# interface because they change how user types are read.
+include(CheckCXXSourceCompiles)
+include(CheckCXXCompilerFlag)
+
+if (CISTA_REFLECTION STREQUAL "OFF")
+  target_compile_definitions(cista INTERFACE CISTA_NO_REFLECTION)
+endif()
+if (CISTA_BINDING_PACKS STREQUAL "OFF")
+  target_compile_definitions(cista INTERFACE CISTA_NO_BINDING_PACKS)
+endif()
+
+# C++26 test targets: CMake >= 3.25 knows cxx_std_26. With older CMake
+# versions, or compilers CMake does not know yet, -std=c++26 is passed.
+set(cista-cxx26-available OFF)
+if (CMAKE_VERSION VERSION_GREATER_EQUAL 3.25 AND NOT MSVC)
+  set(CMAKE_REQUIRED_FLAGS "-std=c++26")
+  check_cxx_source_compiles("int main() {}" CISTA_CXX26_FLAG_WORKS)
+  unset(CMAKE_REQUIRED_FLAGS)
+  if (CISTA_CXX26_FLAG_WORKS)
+    set(cista-cxx26-available ON)
+  endif()
+endif()
+
+# Flags that turn on reflection for the C++26 test targets.
+set(cista-reflection-flags "")
+if (NOT CISTA_REFLECTION STREQUAL "OFF" AND cista-cxx26-available)
+  set(CMAKE_REQUIRED_FLAGS "-std=c++26")
+  check_cxx_compiler_flag(-freflection CISTA_HAS_FREFLECTION_FLAG)
+  unset(CMAKE_REQUIRED_FLAGS)
+  if (CISTA_HAS_FREFLECTION_FLAG)
+    set(cista-reflection-flags -freflection)
+  endif()
+  set(CMAKE_REQUIRED_FLAGS "-std=c++26 ${cista-reflection-flags}")
+  set(CMAKE_REQUIRED_INCLUDES ${CMAKE_CURRENT_LIST_DIR}/include)
+  check_cxx_source_compiles([=[
+    #include "cista/reflection/backend.h"
+    static_assert(CISTA_HAS_REFLECTION, "no reflection");
+    int main() {}
+  ]=] CISTA_REFLECTION_WORKS)
+  unset(CMAKE_REQUIRED_FLAGS)
+  unset(CMAKE_REQUIRED_INCLUDES)
+  if (NOT CISTA_REFLECTION_WORKS)
+    set(cista-reflection-flags "")
+  endif()
+endif()
+if (CISTA_REFLECTION STREQUAL "ON" AND NOT CISTA_REFLECTION_WORKS)
+  message(FATAL_ERROR "CISTA_REFLECTION=ON, but ${CMAKE_CXX_COMPILER} cannot compile C++26 reflection")
+endif()
+
+if (CISTA_BINDING_PACKS STREQUAL "ON")
+  if (NOT cista-cxx26-available)
+    message(FATAL_ERROR "CISTA_BINDING_PACKS=ON needs CMake >= 3.25")
+  endif()
+  set(CMAKE_REQUIRED_FLAGS "-std=c++26")
+  check_cxx_source_compiles([=[
+    struct s { int a, b; };
+    template <typename T> int f(T& t) { auto& [... p] = t; return (p + ...); }
+    int main() { s x{1, 2}; return f(x) - 3; }
+  ]=] CISTA_BINDING_PACKS_WORK)
+  unset(CMAKE_REQUIRED_FLAGS)
+  if (NOT CISTA_BINDING_PACKS_WORK)
+    message(FATAL_ERROR "CISTA_BINDING_PACKS=ON, but ${CMAKE_CXX_COMPILER} has no structured binding packs")
+  endif()
+endif()
+
+# Pins the C++ standard of a test target. Compiler defaults differ
+# (GCC 16 defaults to C++20), and cxx_std_* features only set a minimum.
+function(cista_pin_standard target std)
+  if ("cxx_std_${std}" IN_LIST CMAKE_CXX_COMPILE_FEATURES)
+    set_target_properties(${target} PROPERTIES
+      CXX_STANDARD ${std}
+      CXX_STANDARD_REQUIRED ON
+      CXX_EXTENSIONS OFF)
+  elseif (MSVC)
+    target_compile_options(${target} PRIVATE /std:c++latest)
+  else()
+    # This CMake does not know the flag for this standard on this compiler.
+    target_compile_options(${target} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-std=c++${std}>)
+  endif()
+endfunction()
 
 if (${CISTA_GENERATE_TO_TUPLE})
   add_subdirectory(tools/to_tuple_generator EXCLUDE_FROM_ALL)
@@ -119,7 +209,7 @@ target_compile_definitions(cista-test-single-header PRIVATE SINGLE_HEADER)
 if (CISTA_64BIT_OFFSET)
   target_compile_definitions(cista-test-single-header PRIVATE CISTA_64BIT_OFFSET)
 endif()
-target_compile_features(cista-test-single-header PRIVATE cxx_std_17)
+cista_pin_standard(cista-test-single-header 17)
 if (CISTA_ZERO_OUT)
   target_compile_definitions(cista-test-single-header PRIVATE CISTA_ZERO_OUT=1)
 endif()
@@ -129,6 +219,7 @@ set(cista-golden-dir ${CMAKE_CURRENT_SOURCE_DIR}/test/golden)
 add_executable(cista-test EXCLUDE_FROM_ALL ${cista-test-files})
 target_compile_options(cista-test PRIVATE ${cista-compile-flags})
 target_link_libraries(cista-test cista-doctest cista)
+cista_pin_standard(cista-test 17)
 if(CISTA_COVERAGE)
   target_compile_options(cista-test PRIVATE -fprofile-arcs -ftest-coverage)
   set_target_properties(cista-test PROPERTIES LINK_FLAGS --coverage)
@@ -137,12 +228,46 @@ endif()
 add_executable(cista-test-23 EXCLUDE_FROM_ALL ${cista-test-files})
 target_compile_options(cista-test-23 PRIVATE ${cista-compile-flags})
 target_link_libraries(cista-test-23 cista-doctest cista)
-target_compile_features(cista-test-23 PRIVATE cxx_std_23)
+cista_pin_standard(cista-test-23 23)
+
+if (cista-cxx26-available)
+  # C++26: the reflection engine when the compiler has it (and
+  # CISTA_REFLECTION is not OFF), else binding packs, else legacy.
+  add_executable(cista-test-26 EXCLUDE_FROM_ALL ${cista-test-files})
+  target_compile_options(cista-test-26 PRIVATE ${cista-compile-flags} ${cista-reflection-flags})
+  target_link_libraries(cista-test-26 cista-doctest cista)
+  cista_pin_standard(cista-test-26 26)
+
+  add_executable(cista-test-single-header-26 EXCLUDE_FROM_ALL ${cista-test-files} ${CMAKE_CURRENT_BINARY_DIR}/cista.h)
+  target_link_libraries(cista-test-single-header-26 cista-doctest)
+  target_include_directories(cista-test-single-header-26 PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+  target_compile_options(cista-test-single-header-26 PRIVATE ${cista-compile-flags} ${cista-reflection-flags})
+  target_compile_definitions(cista-test-single-header-26 PRIVATE SINGLE_HEADER)
+  if (CISTA_64BIT_OFFSET)
+    target_compile_definitions(cista-test-single-header-26 PRIVATE CISTA_64BIT_OFFSET)
+  endif()
+  if (CISTA_ZERO_OUT)
+    target_compile_definitions(cista-test-single-header-26 PRIVATE CISTA_ZERO_OUT=1)
+  endif()
+  if (CISTA_REFLECTION STREQUAL "OFF")
+    target_compile_definitions(cista-test-single-header-26 PRIVATE CISTA_NO_REFLECTION)
+  endif()
+  if (CISTA_BINDING_PACKS STREQUAL "OFF")
+    target_compile_definitions(cista-test-single-header-26 PRIVATE CISTA_NO_BINDING_PACKS)
+  endif()
+  cista_pin_standard(cista-test-single-header-26 26)
+endif()
 
 # Benchmarks. Build one per backend and compare.
 add_executable(cista-bench-runtime EXCLUDE_FROM_ALL tools/bench/runtime.cc)
 target_link_libraries(cista-bench-runtime cista)
-target_compile_features(cista-bench-runtime PRIVATE cxx_std_17)
+if (cista-cxx26-available)
+  add_executable(cista-bench-runtime-26 EXCLUDE_FROM_ALL tools/bench/runtime.cc)
+  target_link_libraries(cista-bench-runtime-26 cista)
+  target_compile_options(cista-bench-runtime-26 PRIVATE ${cista-reflection-flags})
+  cista_pin_standard(cista-bench-runtime-26 26)
+endif()
+cista_pin_standard(cista-bench-runtime 17)
 
 foreach(t cista-test cista-test-23 cista-test-26 cista-test-single-header cista-test-single-header-26)
   if (TARGET ${t})

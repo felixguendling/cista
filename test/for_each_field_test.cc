@@ -2,6 +2,7 @@
 
 #include <sstream>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #ifdef SINGLE_HEADER
@@ -45,6 +46,18 @@ TEST_CASE("for_each_field") {
   CHECK(std::vector<std::string>({"77", "0", "0", "0", ""}) ==
         encode(instance));
 }
+
+struct member_kinds {
+  int i_;
+  double const d_;
+  char c_[1];
+  int const* p_;
+};
+
+// The member types that the type hashes see.
+static_assert(
+    std::is_same_v<cista::detail::member_types_t<member_kinds>,
+                   cista::detail::type_list<int, double, char[1], int const*>>);
 
 struct current_time_req {
   static constexpr auto const id = 49;
