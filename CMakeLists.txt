@@ -197,6 +197,7 @@ add_custom_command(
 )
 
 file(GLOB_RECURSE cista-test-files test/*.cc)
+list(FILTER cista-test-files EXCLUDE REGEX "/test/(compile_fail|mixed_backends)/")
 if (CISTA_64BIT_OFFSET AND CMAKE_SIZEOF_VOID_P EQUAL 4)
   list(FILTER cista-test-files EXCLUDE REGEX "/(cstring_serialize|downward_compat|pointer|raw_graph|raw_security|struct_serialize)_test\\.cc$")
   add_compile_definitions(CISTA_TEST_NO_RAW_SERIALIZATION)
@@ -266,6 +267,37 @@ if (cista-cxx26-available)
     target_compile_definitions(cista-test-single-header-26 PRIVATE CISTA_NO_BINDING_PACKS)
   endif()
   cista_pin_standard(cista-test-single-header-26 26)
+endif()
+
+if (cista-reflection-flags)
+  # Every file in test/compile_fail must fail to compile with the expected
+  # message. One target per file, so that they run in parallel.
+  add_custom_target(cista-compile-fail-test)
+  file(GLOB compile-fail-files CONFIGURE_DEPENDS test/compile_fail/*.cc)
+  foreach(compile-fail-file ${compile-fail-files})
+    get_filename_component(test-name ${compile-fail-file} NAME_WE)
+    add_custom_target(cista-compile-fail-${test-name}
+      COMMAND ${CMAKE_COMMAND}
+        -DTEST=${compile-fail-file}
+        -DCXX=${CMAKE_CXX_COMPILER}
+        "-DFLAGS=-std=c++26;${cista-reflection-flags}"
+        -DINCLUDE=${CMAKE_CURRENT_SOURCE_DIR}/include
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/test/compile_fail/run.cmake
+      VERBATIM)
+    add_dependencies(cista-compile-fail-test cista-compile-fail-${test-name})
+  endforeach()
+
+  # One translation unit with the reflection engine, one without, linked into
+  # one program.
+  add_executable(cista-test-mixed-backends EXCLUDE_FROM_ALL
+    test/mixed_backends/main.cc
+    test/mixed_backends/tu_reflection.cc
+    test/mixed_backends/tu_fallback.cc)
+  target_link_libraries(cista-test-mixed-backends cista)
+  target_compile_options(cista-test-mixed-backends PRIVATE ${cista-compile-flags} ${cista-reflection-flags})
+  set_source_files_properties(test/mixed_backends/tu_fallback.cc
+    PROPERTIES COMPILE_DEFINITIONS CISTA_NO_REFLECTION)
+  cista_pin_standard(cista-test-mixed-backends 26)
 endif()
 
 # Benchmarks. Build one per backend and compare.

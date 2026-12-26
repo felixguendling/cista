@@ -12,8 +12,13 @@
 
 namespace cista {
 
+namespace detail {
+struct generic_tag;
+}  // namespace detail
+
+// The generic serialize returns detail::generic_tag (see serialization.h).
 template <typename Ctx, typename T>
-void serialize(Ctx& c, T const* origin, offset_t const pos);
+detail::generic_tag serialize(Ctx& c, T const* origin, offset_t const pos);
 
 template <typename DataType,  //
           template <typename, typename...> typename VectorType,  //

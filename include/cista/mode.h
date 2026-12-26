@@ -15,6 +15,8 @@ enum class mode {
   WITH_STATIC_VERSION = 1U << 6U,
   SKIP_INTEGRITY = 1U << 7U,
   SKIP_VERSION = 1U << 8U,
+  WITH_SCHEMA_HASH = 1U << 9U,  // reflection builds only
+  ZERO_PADDING = 1U << 10U,  // deterministic output
   _CONST = 1U << 29U,
   _PHASE_II = 1U << 30U
 };
