@@ -124,6 +124,8 @@ if (CISTA_ZERO_OUT)
   target_compile_definitions(cista-test-single-header PRIVATE CISTA_ZERO_OUT=1)
 endif()
 
+set(cista-golden-dir ${CMAKE_CURRENT_SOURCE_DIR}/test/golden)
+
 add_executable(cista-test EXCLUDE_FROM_ALL ${cista-test-files})
 target_compile_options(cista-test PRIVATE ${cista-compile-flags})
 target_link_libraries(cista-test cista-doctest cista)
@@ -136,6 +138,12 @@ add_executable(cista-test-23 EXCLUDE_FROM_ALL ${cista-test-files})
 target_compile_options(cista-test-23 PRIVATE ${cista-compile-flags})
 target_link_libraries(cista-test-23 cista-doctest cista)
 target_compile_features(cista-test-23 PRIVATE cxx_std_23)
+
+foreach(t cista-test cista-test-23 cista-test-26 cista-test-single-header cista-test-single-header-26)
+  if (TARGET ${t})
+    target_compile_definitions(${t} PRIVATE CISTA_GOLDEN_DIR="${cista-golden-dir}")
+  endif()
+endforeach()
 
 add_custom_target(cista-coverage
   rm -rf *.info &&
