@@ -1,4 +1,15 @@
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <algorithm>
 #include <fstream>
+#include <memory>
+#include <random>
+#include <tuple>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
 #include "doctest.h"
 
 #ifdef SINGLE_HEADER
@@ -807,4 +818,247 @@ TEST_SUITE("rtree") {
     CHECK((rt.m_.height_ == rt_uut.m_.height_));
     CHECK((rt.m_.path_hint_ == rt_uut.m_.path_hint_));
   }
+
+  // A node holds padding, and entries that are not in use: after the last one,
+  // and in the rest of the storage that branches and leaves share.
+  TEST_CASE("ZERO_PADDING writes nothing but the entries in use") {
+    using tree_t = cista::offset::rtree<std::uint64_t, 2U, float, 8U>;
+    using node_t = tree_t::node;
+    constexpr auto const N = 200U;
+    auto const corner = [](unsigned const i) {
+      return tree_t::coord_t{static_cast<float>(i % 20U),
+                             static_cast<float>(i / 20U)};
+    };
+    // Some nodes lose all their entries, others a few.
+    auto const stays = [](unsigned const i) {
+      return (i < 40U || i >= 160U) && i % 7U != 0U;
+    };
+
+    // The same tree every time, but with `fill` where it holds no data.
+    auto const build = [&](unsigned char const fill) {
+      auto t = std::make_unique<tree_t>();
+      for (auto i = 0U; i != N; ++i) {
+        t->insert(corner(i), corner(i), std::uint64_t{i});
+      }
+      for (auto i = 0U; i != N; ++i) {
+        if (!stays(i)) {
+          t->delete_element(corner(i), corner(i), std::uint64_t{i});
+        }
+      }
+
+      auto in_use = std::vector<bool>(t->nodes_.size(), false);
+      auto todo = std::vector<tree_t::node_idx_t>{t->m_.root_};
+      while (!todo.empty()) {
+        auto const idx = todo.back();
+        todo.pop_back();
+        in_use[cista::to_idx(idx)] = true;
+        auto const& n = t->get_node(idx);
+        if (n.kind_ == tree_t::kind::kBranch) {
+          for (auto i = 0U; i != n.count_; ++i) {
+            todo.push_back(n.children_[i]);
+          }
+        }
+      }
+
+      auto idx = std::size_t{0U};
+      for (auto& n : t->nodes_) {
+        auto* const bytes = reinterpret_cast<unsigned char*>(&n);
+        auto const after_kind = offsetof(node_t, kind_) + sizeof(n.kind_);
+        std::memset(bytes + after_kind, fill,
+                    offsetof(node_t, rects_) - after_kind);
+        if (in_use[idx]) {
+          auto const rects =
+              offsetof(node_t, rects_) + n.count_ * sizeof(tree_t::rect);
+          std::memset(bytes + rects, fill, offsetof(node_t, children_) - rects);
+          auto const entries = offsetof(node_t, children_) +
+                               n.count_ * (n.kind_ == tree_t::kind::kLeaf
+                                               ? sizeof(std::uint64_t)
+                                               : sizeof(tree_t::node_idx_t));
+          std::memset(bytes + entries, fill, sizeof(node_t) - entries);
+        }
+        ++idx;
+      }
+      return t;
+    };
+
+    auto const a = build(0xEEU);
+    auto const b = build(0xDDU);
+    REQUIRE(a->m_.free_list_ != tree_t::node_idx_t::invalid());
+    CHECK(cista::serialize(*a) != cista::serialize(*b));
+
+    constexpr auto const MODE = cista::mode::ZERO_PADDING;
+    auto const buf = cista::serialize<MODE>(*a);
+    CHECK(buf == cista::serialize<MODE>(*b));
+    // No element, coordinate, count or index has such a byte.
+    CHECK(std::count(buf.begin(), buf.end(), 0xEEU) == 0);
+
+    auto const& l = *cista::deserialize<tree_t, MODE>(buf);
+    for (auto i = 0U; i != N; ++i) {
+      auto found = false;
+      l.search(corner(i), corner(i),
+               [&](tree_t::coord_t const&, tree_t::coord_t const&,
+                   std::uint64_t const data) {
+                 found = found || data == i;
+                 return true;
+               });
+      CHECK(found == stays(i));
+    }
+  }
+
+  // Nothing of the entries of a node that is not in use any more is left, also
+  // without ZERO_PADDING: it could be used again as a node of the other kind.
+  TEST_CASE("a node that is free holds no entries") {
+    using tree_t = cista::offset::rtree<std::uint64_t, 2U, float, 8U>;
+    using node_t = tree_t::node;
+    auto t = tree_t{};
+    for (auto i = 0U; i != 100U; ++i) {
+      auto const c = tree_t::coord_t{static_cast<float>(i), 1.0F};
+      t.insert(c, c, std::uint64_t{0xEEEEEEEEEEEEEEEEULL});
+    }
+    for (auto i = 0U; i != 100U; ++i) {
+      auto const c = tree_t::coord_t{static_cast<float>(i), 1.0F};
+      t.delete_element(c, c, std::uint64_t{0xEEEEEEEEEEEEEEEEULL});
+    }
+    REQUIRE(t.m_.root_ == tree_t::node_idx_t::invalid());
+    REQUIRE(t.nodes_.size() > 1U);
+    for (auto const& n : t.nodes_) {
+      auto const* const bytes = reinterpret_cast<unsigned char const*>(&n);
+      CHECK(std::all_of(bytes + offsetof(node_t, rects_),
+                        bytes + sizeof(node_t),
+                        [](unsigned char const x) { return x == 0U; }));
+    }
+    auto const buf = cista::serialize(t);
+    CHECK(std::count(buf.begin(), buf.end(), 0xEEU) == 0);
+
+    // The nodes are used again.
+    auto const n_nodes = t.nodes_.size();
+    for (auto i = 0U; i != 100U; ++i) {
+      auto const c = tree_t::coord_t{static_cast<float>(i), 1.0F};
+      t.insert(c, c, std::uint64_t{i});
+    }
+    CHECK(t.nodes_.size() == n_nodes);
+    auto found = 0U;
+    t.search(
+        {0.0F, 0.0F}, {100.0F, 2.0F},
+        [&](tree_t::coord_t const&, tree_t::coord_t const&, std::uint64_t) {
+          ++found;
+          return true;
+        });
+    CHECK(found == 100U);
+  }
+
+  // Loading checks the structure of a tree: whatever insert and delete leave
+  // behind has to pass.
+  TEST_CASE("every tree can be loaded") {
+    using tree_t = cista::offset::rtree<std::uint32_t, 2U, float, 4U>;
+    auto random = std::mt19937{42U};
+    for (auto run = 0U; run != 20U; ++run) {
+      auto t = tree_t{};
+      auto in_tree = std::vector<std::pair<tree_t::coord_t, std::uint32_t>>{};
+      for (auto step = 0U; step != 600U; ++step) {
+        // Grows, shrinks (to nothing in the end), grows again.
+        auto const grows = step < 200U || step >= 500U;
+        if (in_tree.empty() || random() % 8U < (grows ? 7U : 1U)) {
+          auto const c = tree_t::coord_t{static_cast<float>(random() % 50U),
+                                         static_cast<float>(random() % 50U)};
+          t.insert(c, c, step);
+          in_tree.emplace_back(c, step);
+        } else {
+          auto const i = random() % in_tree.size();
+          t.delete_element(in_tree[i].first, in_tree[i].first,
+                           in_tree[i].second);
+          in_tree[i] = in_tree.back();
+          in_tree.pop_back();
+        }
+
+        if (step % 7U != 0U) {
+          continue;
+        }
+        constexpr auto const MODE = cista::mode::DEEP_CHECK;
+        auto buf = cista::serialize<MODE>(t);
+        tree_t const* l = nullptr;
+        REQUIRE_NOTHROW(l = cista::deserialize<tree_t, MODE>(buf));
+        auto expected = std::vector<std::uint32_t>{};
+        for (auto const& x : in_tree) {
+          expected.push_back(x.second);
+        }
+        auto found = std::vector<std::uint32_t>{};
+        l->search({0.0F, 0.0F}, {50.0F, 50.0F},
+                  [&](tree_t::coord_t const&, tree_t::coord_t const&,
+                      std::uint32_t const x) {
+                    found.push_back(x);
+                    return true;
+                  });
+        std::sort(begin(expected), end(expected));
+        std::sort(begin(found), end(found));
+        CHECK(found == expected);
+      }
+    }
+  }
+
+#ifndef CISTA_TEST_NO_RAW_SERIALIZATION
+  // An entry that is not in use holds no pointer: with ZERO_PADDING, it is 0,
+  // which is not how a null pointer is written.
+  TEST_CASE("pointers in the entries") {
+    struct alignas(16) target {
+      std::uint64_t id_, unused_;
+    };
+    struct entry {
+      target* target_;
+      std::uint64_t id_;
+    };
+    using tree_t = cista::raw::rtree<entry, 2U, float, 8U>;
+    struct data {
+      auto cista_members() { return std::tie(targets_, tree_); }
+      cista::raw::indexed_vector<target> targets_;
+      tree_t tree_;
+    };
+    auto const check = [](auto const mode) {
+      constexpr auto const MODE = decltype(mode)::value;
+      auto const corner = [](std::uint64_t const i) {
+        return tree_t::coord_t{static_cast<float>(i), 1.0F};
+      };
+      auto d = data{};
+      for (auto i = std::uint64_t{0U}; i != 100U; ++i) {
+        d.targets_.push_back(target{i, 0U});
+      }
+      for (auto i = std::uint64_t{0U}; i != 100U; ++i) {
+        d.tree_.insert(corner(i), corner(i),
+                       entry{&d.targets_[static_cast<std::uint32_t>(i)], i});
+      }
+      for (auto i = std::uint64_t{20U}; i != 80U; ++i) {
+        d.tree_.delete_element_with_function(
+            corner(i), corner(i),
+            [&](tree_t::coord_t const&, tree_t::coord_t const&,
+                entry const& e) { return e.id_ == i; });
+      }
+
+      // Saved, loaded, saved and loaded again.
+      auto buf = cista::serialize<MODE>(d);
+      auto const saved = buf;
+      for (auto round = 0U; round != 2U; ++round) {
+        data* l = nullptr;
+        REQUIRE_NOTHROW(l = cista::deserialize<data, MODE>(buf));
+        auto found = 0U;
+        l->tree_.search({0.0F, 0.0F}, {100.0F, 2.0F},
+                        [&](tree_t::coord_t const&, tree_t::coord_t const&,
+                            entry const& e) {
+                          found +=
+                              e.target_ ==
+                              &l->targets_[static_cast<std::uint32_t>(e.id_)];
+                          return true;
+                        });
+        CHECK(found == 40U);
+        // Entries that are not in use do not turn into pointers.
+        auto again = cista::serialize<MODE>(*l);
+        CHECK(again == saved);
+        buf = std::move(again);
+      }
+    };
+    using cista::mode;
+    check(std::integral_constant<mode, mode::NONE>{});
+    check(std::integral_constant<mode, mode::DEEP_CHECK>{});
+    check(std::integral_constant<mode, mode::ZERO_PADDING>{});
+  }
+#endif
 }

@@ -1,7 +1,7 @@
 #pragma once
 
 // What the serializer knows about Cista's own functions and class templates:
-// the return types that tell overloads apart, and one description per
+// the results of the overloads (overload_tags.h), and one description per
 // container (container_model). Every analysis derives its answer from that
 // description, so there is a single place to extend for a new container.
 
@@ -13,28 +13,13 @@
 
 #include "cista/containers.h"
 #include "cista/endian/conversion.h"
+#include "cista/engine/overload_tags.h"
 #include "cista/mode.h"
 #include "cista/reflection/backend.h"
 #include "cista/reflection/for_each_field.h"
 #include "cista/strong.h"
 
 namespace cista::detail {
-
-// The generic serialize, deserialize, convert_endian_and_ptr, check_state and
-// recurse return this tag instead of void. The engine asks the compiler which
-// overload a call would pick: only types that the generic code handles are
-// analysed, and every user or container overload is respected.
-struct generic_tag {};
-
-// Cista's own overloads return cista_overload, so that the engine can tell
-// them from user overloads for the same type: a user may overload serialize
-// for array<my_type, 2>, for example. The analyses use what they know about a
-// Cista container only if Cista's own functions handle it.
-#if CISTA_HAS_REFLECTION
-struct cista_overload {};
-#else
-using cista_overload = void;
-#endif
 
 template <typename T, mode Mode>
 struct is_verbatim_integer_vector : std::false_type {};
@@ -48,12 +33,14 @@ struct is_verbatim_integer_vector<basic_vector<T, Ptr, Indexed, SizeType>, Mode>
 
 #if CISTA_HAS_REFLECTION
 
-template <typename R>
-inline constexpr bool is_generic_result_v = std::is_same_v<R, generic_tag>;
+// R is what the generic function returns for a T.
+template <typename R, typename T>
+inline constexpr bool is_generic_result_v = std::is_same_v<R, generic_tag<T>>;
 
-template <typename R>
+// R is what the generic function or Cista's own overload returns for a T.
+template <typename R, typename T>
 inline constexpr bool is_cista_result_v =
-    is_generic_result_v<R> || std::is_same_v<R, cista_overload>;
+    is_generic_result_v<R, T> || std::is_same_v<R, cista_overload<T>>;
 
 // True if the words of a T need no byte swap in this context. For numbers
 // that Cista always converts (floats inside of structs are never converted).
@@ -72,13 +59,24 @@ enum class storage_kind : std::uint8_t {
 
 // Children: the types that are serialized through the container.
 // Words: the types of numbers that the container converts itself.
-template <storage_kind Storage, typename Children, typename Words = type_list<>>
+// Pointer: how it points to the block that it owns, void if it has none.
+template <storage_kind Storage, typename Children, typename Words = type_list<>,
+          typename Pointer = void>
 struct model_of {
   static constexpr auto known = true;
   static constexpr auto storage = Storage;
   using children = Children;
   using words = Words;
+  using pointer = Pointer;
 };
+
+template <typename T, typename Pointer>
+using block_model =
+    model_of<storage_kind::block, type_list<T>, type_list<>, Pointer>;
+
+template <typename Pointer>
+using string_model =
+    model_of<storage_kind::other, type_list<>, type_list<>, Pointer>;
 
 // A type without a model is unknown, and unknown always means "do the work".
 template <typename T>
@@ -87,6 +85,7 @@ struct container_model {
   static constexpr auto storage = storage_kind::other;
   using children = type_list<>;
   using words = type_list<>;
+  using pointer = void;
 };
 
 template <typename T, std::size_t N>
@@ -127,30 +126,24 @@ struct container_model<variant<T...>>
 template <typename T, template <typename> typename Ptr, bool Indexed,
           typename SizeType>
 struct container_model<basic_vector<T, Ptr, Indexed, SizeType>>
-    : model_of<storage_kind::block, type_list<T>> {};
+    : block_model<T, Ptr<T>> {};
 template <typename T, typename Ptr>
-struct container_model<basic_unique_ptr<T, Ptr>>
-    : model_of<storage_kind::block, type_list<T>> {};
+struct container_model<basic_unique_ptr<T, Ptr>> : block_model<T, Ptr> {};
 template <typename T, template <typename> typename Ptr, typename GetKey,
           typename GetValue, typename Hash, typename Eq>
 struct container_model<hash_storage<T, Ptr, GetKey, GetValue, Hash, Eq>>
-    : model_of<storage_kind::block, type_list<T>> {};
+    : block_model<T, Ptr<T>> {};
 
 template <typename Ptr>
-struct container_model<generic_string<Ptr>>
-    : model_of<storage_kind::other, type_list<>> {};
+struct container_model<generic_string<Ptr>> : string_model<Ptr> {};
 template <typename Ptr>
-struct container_model<basic_string<Ptr>>
-    : model_of<storage_kind::other, type_list<>> {};
+struct container_model<basic_string<Ptr>> : string_model<Ptr> {};
 template <typename Ptr>
-struct container_model<basic_string_view<Ptr>>
-    : model_of<storage_kind::other, type_list<>> {};
+struct container_model<basic_string_view<Ptr>> : string_model<Ptr> {};
 template <typename Ptr>
-struct container_model<generic_cstring<Ptr>>
-    : model_of<storage_kind::other, type_list<>> {};
+struct container_model<generic_cstring<Ptr>> : string_model<Ptr> {};
 template <typename Ptr>
-struct container_model<basic_cstring<Ptr>>
-    : model_of<storage_kind::other, type_list<>> {};
+struct container_model<basic_cstring<Ptr>> : string_model<Ptr> {};
 
 template <typename T, typename SizeType, template <typename> typename Vec,
           std::size_t Log2MaxEntriesPerBucket>
@@ -167,6 +160,7 @@ public:
                              decltype(map_t::free_buckets_),
                              decltype(map_t::element_count_)>;
   using words = type_list<>;
+  using pointer = void;  // see the children
 };
 
 template <typename T>
@@ -174,6 +168,33 @@ inline constexpr bool has_container_model_v = container_model<T>::known;
 
 template <typename T>
 using container_children_t = typename container_model<T>::children;
+
+template <typename T>
+using container_words_t = typename container_model<T>::words;
+
+template <typename T>
+inline constexpr bool has_object_model_v =
+    container_model<T>::known &&
+    container_model<T>::storage == storage_kind::object;
+
+// The container T owns a block that it points to ...
+template <typename T>
+inline constexpr bool points_to_block_v =
+    !std::is_void_v<typename container_model<T>::pointer>;
+
+// ... with a raw pointer.
+template <typename T>
+inline constexpr bool has_raw_block_pointer_v =
+    std::is_pointer_v<typename container_model<T>::pointer>;
+
+// True if T keeps its children in raw storage, with padding between them that
+// the layout model cannot see (a tuple). optional and variant do so, too, but
+// storage_kind::tagged says that already.
+template <typename T>
+inline constexpr bool has_hidden_padding_v = false;
+template <typename... T>
+inline constexpr bool has_hidden_padding_v<tuple<T...>> =
+    (std::size_t{0U} + ... + sizeof(T)) != sizeof(tuple<T...>);
 
 template <typename Ctx, typename... Ts>
 consteval bool all_words_verbatim(type_list<Ts...>) {
@@ -193,6 +214,46 @@ inline constexpr bool is_cista_members_type_v =
 
 template <typename T>
 inline constexpr bool is_reflected_aggregate_v = false;
+
+#endif
+
+#if CISTA_BACKEND == CISTA_BACKEND_PACKS
+
+// A binding pack names the members of a base class, too: for
+// `struct points : vector<int> {};` the generic functions are the best match,
+// and they would read the pointer and the size of the vector as plain members.
+// The functions of the vector would never be called. Listed here: the
+// containers whose functions do more than visit their members. (Only declared:
+// for decltype. The reflection engine asks the compiler instead, and so finds
+// the functions of the user, too.)
+template <typename T, template <typename> typename Ptr, bool Indexed,
+          typename SizeType>
+void container_with_hooks(basic_vector<T, Ptr, Indexed, SizeType> const*);
+template <typename Ptr>
+void container_with_hooks(generic_string<Ptr> const*);
+template <typename Ptr>
+void container_with_hooks(generic_cstring<Ptr> const*);
+template <typename T, typename Ptr>
+void container_with_hooks(basic_unique_ptr<T, Ptr> const*);
+template <typename T, template <typename> typename Ptr, typename GetKey,
+          typename GetValue, typename Hash, typename Eq>
+void container_with_hooks(
+    hash_storage<T, Ptr, GetKey, GetValue, Hash, Eq> const*);
+template <typename T>
+void container_with_hooks(optional<T> const*);
+template <typename... T>
+void container_with_hooks(variant<T...> const*);
+template <typename... T>
+void container_with_hooks(tuple<T...> const*);
+template <typename T>
+void container_with_hooks(offset_ptr<T> const*);
+
+template <typename T, typename = void>
+struct inherits_container_members : std::false_type {};
+template <typename T>
+struct inherits_container_members<
+    T, std::void_t<decltype(container_with_hooks(std::declval<T const*>()))>>
+    : std::true_type {};
 
 #endif
 

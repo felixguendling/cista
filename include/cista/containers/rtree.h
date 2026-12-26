@@ -1,24 +1,43 @@
 #pragma once
 
 #include <cinttypes>
+#include <cstring>
+#include <algorithm>
+#include <array>
 #include <filesystem>
+#include <limits>
+#include <vector>
 
 #include "cista/cista_member_offset.h"
 #include "cista/containers/array.h"
 #include "cista/containers/mmap_vec.h"
 #include "cista/containers/vector.h"
 #include "cista/endian/conversion.h"
+#include "cista/engine/byte_range.h"
+#include "cista/engine/overload_tags.h"
 #include "cista/io.h"
+#include "cista/mode.h"
+#include "cista/offset_t.h"
 
 namespace cista {
 
-namespace detail {
-struct generic_tag;
-}  // namespace detail
-
-// The generic serialize returns detail::generic_tag (see serialization.h).
 template <typename Ctx, typename T>
-detail::generic_tag serialize(Ctx& c, T const* origin, offset_t const pos);
+detail::generic_tag<T> serialize(Ctx& c, T const* origin, offset_t const pos);
+
+namespace detail {
+
+// Defined in cista/serialization.h.
+template <typename Ctx>
+void write_zeros(Ctx& c, offset_t pos, std::size_t n);
+
+template <typename Ctx, std::size_t N>
+void zero_gaps(Ctx& c, offset_t pos, std::size_t size,
+               std::array<byte_range, N> ranges);
+
+template <typename Ctx, typename T>
+void deserialize_elements(Ctx const& c, T* el, std::size_t n);
+
+}  // namespace detail
 
 template <typename DataType,  //
           template <typename, typename...> typename VectorType,  //
@@ -233,34 +252,112 @@ struct basic_rtree {
               convert_endian<Ctx::MODE>(origin->count_));
       c.write(pos + cista_member_offset(Type, kind_),
               convert_endian<Ctx::MODE>(origin->kind_));
-      c.write(pos + cista_member_offset(Type, rects_),
-              convert_endian<Ctx::MODE>(origin->rects_));
-      if (origin->kind_ == kind::kLeaf) {
-        auto const size =
-            static_cast<offset_t>(sizeof(DataType) * origin->data_.size());
-        auto const data_start = pos + cista_member_offset(Type, data_);
-        auto i = 0U;
-        for (auto it = data_start; it != data_start + size;
-             it += sizeof(DataType)) {
-          serialize(c, &(origin->data_[i++]), it);
+      c.write(pos + cista_member_offset(Type, rects_), origin->rects_);
+      if constexpr (endian_conversion_necessary<Ctx::MODE>()) {
+        // The leaves convert their entries below.
+        serialize(c, &origin->rects_, pos + cista_member_offset(Type, rects_));
+        if (origin->kind_ != kind::kLeaf) {
+          for (auto i = 0U; i != origin->n_entries(); ++i) {
+            serialize(c, &origin->children_[i],
+                      pos + cista_member_offset(Type, children_) +
+                          static_cast<offset_t>(i * sizeof(node_idx_t)));
+          }
+        }
+      }
+      if constexpr (is_mode_enabled(Ctx::MODE, mode::ZERO_PADDING)) {
+        // Only the first count_ entries of a node carry data. The padding and
+        // the other entries are written as 0, like the unused slots of a hash
+        // map. (A node of the free list keeps the link to the next one in
+        // count_. Apart from the last one it cannot be told from a node in
+        // use, but add_to_free_list has cleared its entries.)
+        constexpr auto const range = [](offset_t const off,
+                                        std::size_t const size) {
+          return detail::byte_range{static_cast<std::size_t>(off), size};
+        };
+        auto const entries = cista_member_offset(Type, children_);
+        detail::zero_gaps(
+            c, pos, sizeof(Type),
+            std::array{
+                range(cista_member_offset(Type, count_),
+                      sizeof(origin->count_)),
+                range(cista_member_offset(Type, kind_), sizeof(origin->kind_)),
+                range(cista_member_offset(Type, rects_),
+                      sizeof(origin->rects_)),
+                range(entries,
+                      sizeof(Type) - static_cast<std::size_t>(entries))});
+
+        auto const used = static_cast<std::size_t>(
+            origin->kind_ == kind::kEndFreeList ? 0U : origin->n_entries());
+        detail::write_zeros(c,
+                            pos + cista_member_offset(Type, rects_) +
+                                static_cast<offset_t>(used * sizeof(rect)),
+                            (MaxItems - used) * sizeof(rect));
+        // The entries are the last member: up to the end of the node.
+        auto const used_bytes =
+            used * (origin->kind_ == kind::kLeaf ? sizeof(DataType)
+                                                 : sizeof(node_idx_t));
+        detail::write_zeros(
+            c, pos + entries + static_cast<offset_t>(used_bytes),
+            sizeof(Type) - static_cast<std::size_t>(entries) - used_bytes);
+        if (origin->kind_ == kind::kLeaf) {
+          for (auto i = std::size_t{0U}; i != used; ++i) {
+            serialize(
+                c, &origin->data_[i],
+                pos + entries + static_cast<offset_t>(i * sizeof(DataType)));
+          }
+        }
+      } else if (origin->kind_ == kind::kLeaf) {
+        // Loading only visits the entries in use. The others are written like
+        // empty ones, not as they are: in a loaded tree, a pointer in one of
+        // them is still an offset.
+        auto const n = origin->n_entries();
+        auto const empty = DataType{};
+        detail::write_zeros(c,
+                            pos + cista_member_offset(Type, data_) +
+                                static_cast<offset_t>(n * sizeof(DataType)),
+                            (MaxItems - n) * sizeof(DataType));
+        for (auto i = 0U; i != MaxItems; ++i) {
+          serialize(c, i < n ? &origin->data_[i] : &empty,
+                    pos + cista_member_offset(Type, data_) +
+                        static_cast<offset_t>(i * sizeof(DataType)));
         }
       }
     }
 
     template <typename Ctx>
-    friend void deserialize(Ctx const& ctx, node* el) {
+    friend void deserialize(Ctx const& c, node* el) {
+      c.check_ptr(el);
+      if constexpr (endian_conversion_necessary<Ctx::MODE>() &&
+                    is_mode_disabled(Ctx::MODE, mode::_PHASE_II)) {
+        c.convert_endian(el->count_);
+        deserialize(c, &el->rects_);
+        if (el->kind_ != kind::kLeaf) {
+          for (auto i = 0U; i != el->n_entries(); ++i) {
+            c.convert_endian(el->children_[i].v_);
+          }
+        }
+      }
+      // Everything else depends on where the node is used: see check_nodes.
+      c.require(el->kind_ <= kind::kEndFreeList, "rtree node kind");
       if (el->kind_ == kind::kLeaf) {
-        deserialize(ctx, &el->data_);
+        detail::deserialize_elements(c, el->data_.data(), el->n_entries());
       }
     }
 
     template <typename Ctx, typename Fn>
     friend void recurse(Ctx&, node* el, Fn&& fn) {
       if (el->kind_ == kind::kLeaf) {
-        for (auto i = 0U; i != el->count_; ++i) {
+        auto const n = el->n_entries();
+        for (auto i = 0U; i != n; ++i) {
           fn(&el->data_[i]);
         }
       }
+    }
+
+    // The number of entries that may be read. A node of the free list keeps its
+    // kind, but has the index of the next one in count_: any number.
+    std::uint32_t n_entries() const noexcept {
+      return count_ <= MaxItems ? count_ : 0U;
     }
 
     using node_vector_t = array<node_idx_t, MaxItems>;
@@ -621,12 +718,78 @@ struct basic_rtree {
   }
 
   void add_to_free_list(node_idx_t const node_id) {
+    // Nothing but the link (and the end mark) of a free node is read again.
+    // Its entries are cleared, so that a serialized tree holds nothing of them:
+    // a node that is used again as a branch keeps the bytes of its entries.
+    auto& n = get_node(node_id);
+    auto* const entries = reinterpret_cast<std::uint8_t*>(&n.children_);
+    std::memset(static_cast<void*>(&n.rects_), 0, sizeof(n.rects_));
+    std::memset(
+        entries, 0,
+        sizeof(node) - static_cast<std::size_t>(
+                           entries - reinterpret_cast<std::uint8_t*>(&n)));
     if (m_.free_list_ == node_idx_t::invalid()) {
       get_node(node_id).kind_ = kind::kEndFreeList;
     } else {
       get_node(node_id).count_ = to_idx(m_.free_list_);
     }
     m_.free_list_ = node_id;
+  }
+
+  /// Checks a loaded tree (whose members have been converted): afterwards,
+  /// searching and changing it only uses nodes and entries that exist.
+  template <typename Ctx>
+  void check_nodes(Ctx const& c) const {
+    // No node is used twice. So there are no cycles, and no node of the tree is
+    // free.
+    auto visited = std::vector<bool>(nodes_.size(), false);
+    auto const visit = [&](node_idx_t const idx) -> node const& {
+      auto const i = static_cast<std::size_t>(to_idx(idx));
+      c.require(i < visited.size(), "rtree node index");
+      c.require(!visited[i], "rtree node used twice");
+      visited[i] = true;
+      return get_node(idx);
+    };
+
+    auto n_entries = std::uint64_t{0U};
+    if (m_.root_ == node_idx_t::invalid()) {
+      c.require(m_.height_ == 0U, "rtree height");
+    } else {
+      // Every level of branches has a path hint.
+      c.require(m_.height_ != 0U && m_.height_ <= m_.path_hint_.size() + 1U,
+                "rtree height");
+      n_entries = check_subtree(c, visit, m_.root_,
+                                static_cast<std::uint32_t>(m_.height_));
+    }
+    c.require(m_.count_ == n_entries, "rtree size");
+
+    if (m_.free_list_ != node_idx_t::invalid()) {
+      auto const* n = &visit(m_.free_list_);
+      while (n->kind_ != kind::kEndFreeList) {
+        n = &visit(node_idx_t(n->count_));
+      }
+    }
+  }
+
+  /// Returns the number of entries in the leaves.
+  template <typename Ctx, typename Visit>
+  std::uint64_t check_subtree(Ctx const& c, Visit const& visit,
+                              node_idx_t const idx,
+                              std::uint32_t const height) const {
+    auto const& n = visit(idx);
+    c.require(n.kind_ == (height == 1U ? kind::kLeaf : kind::kBranch),
+              "rtree node kind");
+    c.require(n.count_ <= MaxItems, "rtree node size");
+    if (n.kind_ == kind::kLeaf) {
+      return n.count_;
+    }
+    // Inserting takes the first child if no other one is better.
+    c.require(n.count_ != 0U, "rtree branch without children");
+    auto sum = std::uint64_t{0U};
+    for (auto i = 0U; i != n.count_; ++i) {
+      sum += check_subtree(c, visit, n.children_[i], height - 1U);
+    }
+    return sum;
   }
 
   void write_meta(std::filesystem::path const& p) { write(p, m_); }

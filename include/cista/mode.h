@@ -16,7 +16,9 @@ enum class mode {
   SKIP_INTEGRITY = 1U << 7U,
   SKIP_VERSION = 1U << 8U,
   WITH_SCHEMA_HASH = 1U << 9U,  // reflection builds only
-  ZERO_PADDING = 1U << 10U,  // deterministic output
+  // Deterministic output: padding is written as zero. (Except in a union: its
+  // bytes are copied, because nobody knows which member is active.)
+  ZERO_PADDING = 1U << 10U,
   _CONST = 1U << 29U,
   _PHASE_II = 1U << 30U
 };

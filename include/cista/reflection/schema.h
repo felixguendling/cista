@@ -242,6 +242,16 @@ consteval std::string schema_describe_members(
   return s + "}";
 }
 
+// Skipped members are not serialized: only the bits that they take matter.
+consteval std::string schema_describe_skipped(std::meta::info const t) {
+  auto s = std::string{};
+  for (auto const m : skipped_fields_of(t)) {
+    s += "skip@" + number_str(bit_offset_of(m)) + "b/" +
+         number_str(bits_of(m)) + "b;";
+  }
+  return s;
+}
+
 // Every base and data member of t, serialized or not.
 consteval std::vector<std::meta::info> all_members_of(std::meta::info const t) {
   auto r = std::vector<std::meta::info>{};
@@ -298,13 +308,14 @@ consteval std::string schema_describe(std::meta::info t,
     if (is_extension_type(t) || is_versioned_layout(t) ||
         (std::meta::is_aggregate_type(t) &&
          !meta_bool(^^has_cista_members_v, t) && !(library && is_template))) {
-      // The serialized members. Skipped members are left out.
+      // The serialized members, and where the skipped ones are.
       auto members = fields_of(t);
       for (auto const m : bit_fields_of(t)) {
         members.push_back(m);
       }
       return "struct " + schema_type_name(t) + layout +
-             schema_describe_members(members, seen);
+             schema_describe_members(members, seen) +
+             schema_describe_skipped(t);
     }
     if (!library) {
       // What is serialized is not visible from here (cista_members() or a
@@ -445,10 +456,14 @@ constexpr bool has_only_flag_bits(E const e) {
   return (static_cast<std::uint64_t>(e) & ~all) == 0U;
 }
 
-// The checks for member m (not a base): its own annotations, and for a
-// bit-field also those of its type. Other members are deserialized by a call
-// for their type, which does the checks of the type.
-consteval enum_checks enum_member_checks(std::meta::info const m) {
+// The checks for member m (not a base): its own annotations. Most members are
+// deserialized by a call for their type, which does the checks of the type.
+// Nobody makes that call for a bit-field, and for a member that cista_members()
+// leaves out (unlisted: m belongs to a type with cista_members(), which does
+// not say which members it lists): there, the annotations of the enum type
+// count as well.
+consteval enum_checks enum_member_checks(std::meta::info const m,
+                                         bool const unlisted = false) {
   using namespace std::meta;
   if (std::meta::is_base(m) ||
       !std::meta::is_enum_type(
@@ -456,35 +471,92 @@ consteval enum_checks enum_member_checks(std::meta::info const m) {
     return {};
   }
   auto r = enum_checks_of(m);
-  if (std::meta::is_bit_field(m)) {
-    auto const t = enum_checks_of(
-        std::meta::dealias(std::meta::remove_cv(std::meta::type_of(m))));
+  if (std::meta::is_bit_field(m) || unlisted) {
+    auto const t = enum_checks_of(std::meta::dealias(std::meta::remove_cv(
+        std::meta::remove_all_extents(std::meta::type_of(m)))));
     r.values_ = r.values_ || t.values_;
     r.flags_ = r.flags_ || t.flags_;
   }
   return r;
 }
 
-// True if a direct member of T needs a check beyond the ones of its type.
+// The data members of t and of its base classes.
+consteval std::vector<std::meta::info> data_members_with_inherited(
+    std::meta::info const t) {
+  auto r = std::vector<std::meta::info>{};
+  for (auto const b : std::meta::bases_of(t, unchecked_access())) {
+    for (auto const m : data_members_with_inherited(std::meta::type_of(b))) {
+      r.push_back(m);
+    }
+  }
+  for (auto const m :
+       std::meta::nonstatic_data_members_of(t, unchecked_access())) {
+    r.push_back(m);
+  }
+  return r;
+}
+
+// The members of t that need a check beyond the ones of their type. What
+// cista_members() returns does not say which members these are: all members of
+// such a type are looked at, also the ones that it leaves out.
+consteval std::vector<std::meta::info> checked_enum_members_of(
+    std::meta::info const t) {
+  auto members = std::vector<std::meta::info>{};
+  auto const unlisted = meta_bool(^^has_cista_members_v, t);
+  if (unlisted) {
+    members = data_members_with_inherited(t);
+  } else {
+    members = fields_of(t);
+    for (auto const m : bit_fields_of(t)) {
+      members.push_back(m);
+    }
+  }
+  std::erase_if(members, [&](std::meta::info const m) {
+    return !enum_member_checks(m, unlisted).any();
+  });
+  return members;
+}
+
+template <typename T>
+inline constexpr auto checked_enum_members_v =
+    static_array<T, ^^checked_enum_members_of>();
+
 template <typename T>
 consteval bool has_enum_member_checks() {
-  if constexpr (reflect_members_v<T>) {
-    if (!type_scan_v<T>.has_enum_members_) {
-      return false;
-    }
-    for (auto const m : fields_v<T>) {
-      if (enum_member_checks(m).any()) {
-        return true;
-      }
-    }
-    for (auto const m : bit_fields_v<T>) {
-      if (enum_member_checks(m).any()) {
-        return true;
-      }
+  if constexpr (std::is_class_v<T> && has_cista_members_v<T>) {
+    return checked_enum_members_v<T>.size() != 0U;
+  } else if constexpr (reflect_members_v<T>) {
+    if constexpr (type_scan_v<T>.has_enum_members_) {
+      return checked_enum_members_v<T>.size() != 0U;
     }
   }
   return false;
 }
+
+// Empty, or what is wrong with an annotation on a member of T, a type with
+// cista_members() (scan_member_error looks at the members of all other types).
+consteval std::string find_cista_members_error(std::meta::info const t) {
+  using namespace std::meta;
+  for (auto const m : nonstatic_data_members_of(t, unchecked_access())) {
+    if (annotations_of(m).empty()) {
+      continue;
+    }
+    if (is_skipped_field(m)) {
+      return "cista: member " + describe(m) + " of " + describe(t) +
+             " is marked [[=cista::attr::skip]], which has no effect in a type "
+             "with cista_members(); mark the type [[=cista::attr::reflect]] "
+             "instead";
+    }
+    if (enum_checks_of(m).any() && !enum_member_checks(m).any()) {
+      return scan_member_error(t, m, type_of(m), true);
+    }
+  }
+  return {};
+}
+
+template <typename T>
+inline constexpr auto cista_members_error_v =
+    std::string_view{std::define_static_string(find_cista_members_error(^^T))};
 
 // Checks one enum value, or every element of a C array of enums.
 template <enum_checks Checks, typename Ctx, typename E>

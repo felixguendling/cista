@@ -44,6 +44,7 @@ struct basic_bitvec {
   }
 
   auto cista_members() noexcept { return std::tie(blocks_); }
+  auto cista_unlisted_members() noexcept { return std::tie(size_); }
 
   static constexpr size_type num_blocks(size_type num_bits) {
     return static_cast<size_type>(num_bits / bits_per_block +

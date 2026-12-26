@@ -6,9 +6,11 @@
 #include <array>
 #include <limits>
 #include <map>
+#include <memory>
 #include <numeric>
 #include <optional>
 #include <set>
+#include <tuple>
 #include <vector>
 
 #include "cista/aligned_alloc.h"
@@ -20,6 +22,7 @@
 #include "cista/engine/byte_range.h"
 #include "cista/engine/container_model.h"
 #include "cista/engine/load_analysis.h"
+#include "cista/engine/padding.h"
 #include "cista/engine/save_analysis.h"
 #include "cista/exception.h"
 #include "cista/free_self_allocated.h"
@@ -210,29 +213,64 @@ void write_zeros(Ctx& c, offset_t pos, std::size_t n) {
     c.write(pos, std::uint64_t{0U});
     pos += static_cast<offset_t>(sizeof(std::uint64_t));
   }
-  for (; n != 0U; --n) {
-    c.write(pos, std::uint8_t{0U});
-    ++pos;
+  if ((n & 4U) != 0U) {
+    c.write(pos, std::uint32_t{0U});
+    pos += 4;
   }
+  if ((n & 2U) != 0U) {
+    c.write(pos, std::uint16_t{0U});
+    pos += 2;
+  }
+  if ((n & 1U) != 0U) {
+    c.write(pos, std::uint8_t{0U});
+  }
+}
+
+// Zeros the bytes from `from` to the next range, unless `from` is in a range.
+template <typename Ctx, std::size_t N, std::size_t... I>
+void zero_gap_at(Ctx& c, offset_t const pos, std::size_t const size,
+                 std::array<byte_range, N> const& ranges,
+                 std::size_t const from, std::index_sequence<I...>) {
+  if (from < size && !(ranges[I].contains(from) || ...)) {
+    auto to = size;
+    ((to = ranges[I].offset_ > from ? std::min(to, ranges[I].offset_) : to),
+     ...);
+    write_zeros(c, pos + static_cast<offset_t>(from), to - from);
+  }
+}
+
+template <typename Ctx, std::size_t N, std::size_t... I>
+void zero_few_gaps(Ctx& c, offset_t const pos, std::size_t const size,
+                   std::array<byte_range, N> const& ranges,
+                   std::index_sequence<I...> const seq) {
+  zero_gap_at(c, pos, size, ranges, 0U, seq);
+  (zero_gap_at(c, pos, size, ranges, ranges[I].offset_ + ranges[I].size_, seq),
+   ...);
 }
 
 // Zeros every byte of [pos, pos + size) that lies in none of the ranges.
 template <typename Ctx, std::size_t N>
 void zero_gaps(Ctx& c, offset_t const pos, std::size_t const size,
                std::array<byte_range, N> ranges) {
-  std::sort(begin(ranges), end(ranges),
-            [](byte_range const& a, byte_range const& b) {
-              return a.offset_ < b.offset_;
-            });
-  auto cur = std::size_t{0U};
-  for (auto const& r : ranges) {
-    if (r.offset_ > cur) {
-      write_zeros(c, pos + static_cast<offset_t>(cur), r.offset_ - cur);
+  if constexpr (N <= 8U) {
+    // A gap can only begin where a range ends. Unrolled: the ranges are
+    // constants after inlining, so only the writes are left.
+    zero_few_gaps(c, pos, size, ranges, std::make_index_sequence<N>{});
+  } else {
+    std::sort(begin(ranges), end(ranges),
+              [](byte_range const& a, byte_range const& b) {
+                return a.offset_ < b.offset_;
+              });
+    auto cur = std::size_t{0U};
+    for (auto const& r : ranges) {
+      if (r.offset_ > cur) {
+        write_zeros(c, pos + static_cast<offset_t>(cur), r.offset_ - cur);
+      }
+      cur = std::max(cur, r.offset_ + r.size_);
     }
-    cur = std::max(cur, r.offset_ + r.size_);
-  }
-  if (cur < size) {
-    write_zeros(c, pos + static_cast<offset_t>(cur), size - cur);
+    if (cur < size) {
+      write_zeros(c, pos + static_cast<offset_t>(cur), size - cur);
+    }
   }
 }
 
@@ -255,14 +293,86 @@ void write_converted(Ctx& c, offset_t pos, T const* el, std::size_t n) {
   }
 }
 
+// The bytes of *origin that the members in a tuple of references occupy.
+template <typename T, typename... Members>
+std::array<byte_range, sizeof...(Members)> ranges_of(
+    T const* origin, std::tuple<Members...> const& members) {
+  auto const range = [&](auto const& member) {
+    auto const offset = static_cast<std::size_t>(
+        offset_between(origin, std::addressof(member)));
+    // cista_members() can refer to anything, also outside of *origin.
+    return offset < sizeof(T) ? byte_range{offset, sizeof(member)}
+                              : byte_range{0U, 0U};
+  };
+  return std::apply(
+      [&](auto const&... member) {
+        return std::array<byte_range, sizeof...(Members)>{range(member)...};
+      },
+      members);
+}
+
+template <std::size_t N, std::size_t M, std::size_t... I, std::size_t... J>
+std::array<byte_range, N + M> concat(std::array<byte_range, N> const& a,
+                                     std::array<byte_range, M> const& b,
+                                     std::index_sequence<I...>,
+                                     std::index_sequence<J...>) {
+  return {a[I]..., b[J]...};
+}
+
+template <std::size_t N, std::size_t M>
+std::array<byte_range, N + M> concat(std::array<byte_range, N> const& a,
+                                     std::array<byte_range, M> const& b) {
+  return concat(a, b, std::make_index_sequence<N>{},
+                std::make_index_sequence<M>{});
+}
+
+template <typename T>
+auto unlisted_ranges_of(T const* origin) {
+  return ranges_of(origin, const_cast<T*>(origin)->cista_unlisted_members());
+}
+
+// Calls fn(range) for the bytes inside a member at `from` that belong to a
+// member of *origin that cista_members() does not list: the member would take
+// them for its padding.
+template <typename T, typename Member, typename Fn>
+void for_each_unlisted_range(T const* origin, std::size_t const from, Fn&& fn) {
+  CISTA_UNUSED_PARAM(origin)
+  CISTA_UNUSED_PARAM(from)
+  CISTA_UNUSED_PARAM(fn)
+  if constexpr (!may_share_bytes<T>()) {
+    // Nothing to do.
+  } else if constexpr (knows_padding_v<T> && knows_padding_v<Member>) {
+    if constexpr (!std::has_unique_object_representations_v<Member>) {
+      for (auto const& p : padding_bytes<Member>()) {
+        for (auto i = from + p.offset_; i != from + p.offset_ + p.size_; ++i) {
+          if (i < sizeof(T) && !is_padding_byte<T>(i)) {
+            fn(byte_range{i, 1U});
+          }
+        }
+      }
+    }
+  } else if constexpr (has_unlisted_members_v<T>) {
+    std::apply(
+        [&](auto const&... range) {
+          ((range.offset_ > from && range.offset_ < from + sizeof(Member)
+                ? fn(range)
+                : void()),
+           ...);
+        },
+        unlisted_ranges_of(origin));
+  } else if constexpr (std::is_base_of_v<Member, T>) {
+    // Nobody knows: leave the bytes alone that can be the tail padding.
+    constexpr auto const tail = std::min(alignof(Member) - 1U, sizeof(Member));
+    fn(byte_range{from + sizeof(Member) - tail, tail});
+  }
+}
+
 // Run-time version of shared_bytes_of, for types that are read without
-// reflection and for cista_members() types: the bytes inside `member` that
-// belong to other members of *origin (a base class in the list that
-// cista_members() returns, [[no_unique_address]] members).
-template <typename T, typename Member>
-std::vector<byte_range> find_shared_bytes(T const* origin,
-                                          Member const* member) {
-  auto r = std::vector<byte_range>{};
+// reflection and for cista_members() types: calls fn(range) for the bytes
+// inside `member` that belong to other members of *origin (a base class in the
+// list that cista_members() returns, [[no_unique_address]] members).
+template <typename T, typename Member, typename Fn>
+void for_each_shared_range(T const* origin, Member const* member, Fn&& fn) {
   auto const from = static_cast<std::size_t>(offset_between(origin, member));
   auto const to = from + sizeof(Member);
   for_each_ptr_field(*origin, [&](auto& other) {
@@ -276,11 +386,84 @@ std::vector<byte_range> find_shared_bytes(T const* origin,
            (std::is_empty_v<Member> && o_from + sizeof(Other) > from)) &&
           o_from < to) {
         auto const start = std::max(from, o_from);
-        r.push_back(byte_range{start, std::min(to, o_to) - start});
+        fn(byte_range{start, std::min(to, o_to) - start});
       }
     }
   });
+  if constexpr (has_cista_members_v<T>) {
+    for_each_unlisted_range<T, Member>(origin, from, fn);
+  }
+}
+
+// Mostly a constant after inlining: false.
+template <typename T, typename Member>
+bool has_shared_ranges(T const* origin, Member const* member) {
+  auto r = false;
+  for_each_shared_range(origin, member, [&](byte_range const&) { r = true; });
   return r;
+}
+
+template <typename T, typename Member>
+std::vector<byte_range> find_shared_bytes(T const* origin,
+                                          Member const* member) {
+  auto r = std::vector<byte_range>{};
+  for_each_shared_range(origin, member,
+                        [&](byte_range const& x) { r.push_back(x); });
+  return r;
+}
+
+// Zeros the padding r of an object at pos, except for bytes of its members.
+template <typename Ctx, std::size_t N, std::size_t... I>
+void zero_outside_members(Ctx& c, offset_t const pos, byte_range const r,
+                          std::array<byte_range, N> const& members,
+                          std::index_sequence<I...>) {
+  auto const end = r.offset_ + r.size_;
+  auto const at = pos + static_cast<offset_t>(r.offset_);
+  if (((r.offset_ >= members[I].offset_ &&
+        end <= members[I].offset_ + members[I].size_) ||
+       ...)) {
+    return;  // the padding of a member, which zeros it itself
+  }
+  if (((r.offset_ < members[I].offset_ + members[I].size_ &&
+        members[I].offset_ < end) ||
+       ...)) {
+    auto const guard =
+        protect_shared_bytes<Ctx>{c, members.data(), members.size(), pos};
+    write_zeros(c, at, r.size_);
+  } else {
+    write_zeros(c, at, r.size_);
+  }
+}
+
+// ZERO_PADDING for a cista_members() type: zeros the padding between the listed
+// members (they zero their own), as far as it is known, see padding.h.
+template <typename Ctx, typename T>
+void zero_unlisted_padding(Ctx& c, T const* origin, offset_t const pos) {
+  if constexpr (knows_padding_v<T>) {
+    auto const members = ranges_of(origin, to_tuple(*origin));
+    constexpr auto const seq =
+        std::make_index_sequence<std::tuple_size_v<decltype(members)>>{};
+#if CISTA_HAS_REFLECTION
+    // As constants, unless there are too many: see lists_padding_v.
+    if constexpr (!can_clear_padding_v<T> && lists_padding_v<T>) {
+      template for (constexpr auto r : padding_v<T>) {
+        zero_outside_members(c, pos, r, members, seq);
+      }
+      return;
+    }
+#endif
+    for (auto const& r : padding_bytes<T>()) {
+      zero_outside_members(c, pos, r, members, seq);
+    }
+  } else if constexpr (has_unlisted_members_v<T>) {
+    auto const listed = ranges_of(origin, to_tuple(*origin));
+    auto const unlisted = unlisted_ranges_of(origin);
+    zero_gaps(c, pos, sizeof(T), concat(listed, unlisted));
+  } else {
+    CISTA_UNUSED_PARAM(c)
+    CISTA_UNUSED_PARAM(origin)
+    CISTA_UNUSED_PARAM(pos)
+  }
 }
 
 // Serializes the member at `el`, but leaves the bytes in `shared` alone (they
@@ -309,6 +492,29 @@ consteval void check_members() {
       "SERIALIZE_BIG_ENDIAN on this platform");
 }
 
+template <typename T>
+consteval void check_cista_members() {
+  static_assert(cista_members_error_v<T>.empty(), cista_members_error_v<T>);
+}
+
+// The members of T must not be the ones of a base class with functions of its
+// own: see bypassed_base_error.
+template <typename Ctx, typename T>
+consteval void check_saved_bases() {
+  if constexpr (type_scan_v<T>.inherits_members_) {
+    static_assert(ser_bypassed_base_error_v<Ctx, T>.empty(),
+                  ser_bypassed_base_error_v<Ctx, T>);
+  }
+}
+
+template <typename Ctx, typename T>
+consteval void check_loaded_bases() {
+  if constexpr (type_scan_v<T>.inherits_members_) {
+    static_assert(des_bypassed_base_error_v<Ctx, T>.empty(),
+                  des_bypassed_base_error_v<Ctx, T>);
+  }
+}
+
 // Zeros what the block copy of *origin has written although it is no data:
 // the padding (ZERO_PADDING) and the members marked [[=cista::attr::skip]].
 template <typename Ctx, typename T>
@@ -324,8 +530,9 @@ void clear_unserialized(Ctx& c, T const* origin, offset_t const pos) {
       constexpr auto const& shared = shared_bytes_v<T, m>;
       auto const guard =
           protect_shared_bytes<Ctx>{c, shared.data(), shared.size(), pos};
-      write_zeros(c, pos + static_cast<offset_t>(std::meta::offset_of(m).bytes),
-                  sizeof(field_type_t<m>));
+      // Not sizeof: for a reference, that is the size of what it refers to.
+      constexpr auto const bytes = extent_of(m);
+      write_zeros(c, pos + static_cast<offset_t>(bytes.offset_), bytes.size_);
     }
   }
   // Bit-fields: only the bits of skipped bit-fields are cleared, and with
@@ -367,9 +574,17 @@ void serialize_members(Ctx& c, T const* origin, offset_t const pos) {
 template <typename Ctx, typename T>
 void serialize_members_at_run_time(Ctx& c, T const* origin,
                                    offset_t const pos) {
+#if CISTA_HAS_REFLECTION
+  if constexpr (is_cista_members_type_v<T>) {
+    check_cista_members<T>();
+  }
+#endif
   // Not for cista_members() types: they may leave members out on purpose.
   constexpr auto const zero_gaps =
       zero_padding_v<Ctx> && !has_cista_members_v<T>;
+  if constexpr (zero_padding_v<Ctx> && has_cista_members_v<T>) {
+    zero_unlisted_padding(c, origin, pos);
+  }
   auto covered = std::size_t{0U};
   CISTA_UNUSED_PARAM(covered)
   for_each_ptr_field(*origin, [&](auto& member) {
@@ -384,11 +599,13 @@ void serialize_members_at_run_time(Ctx& c, T const* origin,
     }
     if constexpr (!ser_verbatim_v<Ctx, Member>) {
       if constexpr (may_write_zeros<Ctx, Member>()) {
-        serialize_protected(c, member, pos + member_offset,
-                            find_shared_bytes(origin, member), pos);
-      } else {
-        serialize(c, member, pos + member_offset);
+        if (has_shared_ranges(origin, member)) {
+          serialize_protected(c, member, pos + member_offset,
+                              find_shared_bytes(origin, member), pos);
+          return;
+        }
       }
+      serialize(c, member, pos + member_offset);
     }
   });
   if constexpr (zero_gaps) {
@@ -418,11 +635,16 @@ void serialize_elements(Ctx& c, T const* el, std::size_t const size,
 }  // namespace detail
 
 template <typename Ctx, typename T>
-detail::generic_tag serialize(Ctx& c, T const* origin, offset_t const pos) {
+detail::generic_tag<T> serialize(Ctx& c, T const* origin, offset_t const pos) {
   using Type = decay_t<T>;
   if constexpr (std::is_union_v<Type>) {
     static_assert(std::is_standard_layout_v<Type> &&
                   std::is_trivially_copyable_v<Type>);
+    static_assert(!detail::holds_skipped_v<Type>,
+                  "cista: a union is copied as it is, so a member marked "
+                  "[[=cista::attr::skip]] inside of it would not be written "
+                  "as 0; mark the union member skip, or implement serialize() "
+                  "for the union");
   } else if constexpr (is_pointer_v<Type>) {
     c.resolve_pointer(*origin, pos);
   } else if constexpr (is_indexed_v<Type>) {
@@ -445,11 +667,20 @@ detail::generic_tag serialize(Ctx& c, T const* origin, offset_t const pos) {
 #if CISTA_HAS_REFLECTION
     if constexpr (detail::is_reflected_aggregate_v<Type>) {
       detail::check_members<Ctx, Type>();
+      detail::check_saved_bases<Ctx, Type>();
       detail::clear_unserialized(c, origin, pos);
       detail::serialize_members(c, origin, pos);
     } else
 #endif
     {
+#if CISTA_BACKEND == CISTA_BACKEND_PACKS
+      static_assert(detail::has_cista_members_v<Type> ||
+                        !detail::inherits_container_members<Type>::value,
+                    "cista: the type inherits its members from a container, "
+                    "which has serialization functions of its own: they would "
+                    "not be called; make the container a member, or implement "
+                    "cista_members() or serialize() for the type");
+#endif
       detail::serialize_members_at_run_time(c, origin, pos);
     }
   } else if constexpr (std::numeric_limits<Type>::is_integer) {
@@ -458,7 +689,7 @@ detail::generic_tag serialize(Ctx& c, T const* origin, offset_t const pos) {
     CISTA_UNUSED_PARAM(origin)
     CISTA_UNUSED_PARAM(pos)
   }
-  return {};
+  return detail::generic_tag<T>();
 }
 
 namespace detail {
@@ -486,9 +717,9 @@ struct string_header {
 
 template <typename Ctx, typename T, template <typename> typename Ptr,
           bool Indexed, typename TemplateSizeType>
-detail::cista_overload serialize(
-    Ctx& c, basic_vector<T, Ptr, Indexed, TemplateSizeType> const* origin,
-    offset_t const pos) {
+detail::cista_overload<basic_vector<T, Ptr, Indexed, TemplateSizeType>>
+serialize(Ctx& c, basic_vector<T, Ptr, Indexed, TemplateSizeType> const* origin,
+          offset_t const pos) {
   using Type = basic_vector<T, Ptr, Indexed, TemplateSizeType>;
 
   auto const size = serialized_size<T>() * origin->used_size_;
@@ -503,8 +734,10 @@ detail::cista_overload serialize(
   auto const used_size = convert_endian<Ctx::MODE>(origin->used_size_);
   using Header = detail::vector_header<typename Type::size_type>;
   if constexpr (sizeof(Header) == sizeof(Type) &&
-                sizeof(origin->el_) == sizeof(offset_t)) {
-    // One write instead of four.
+                sizeof(origin->el_) == sizeof(offset_t) &&
+                std::has_unique_object_representations_v<Header>) {
+    // One write instead of four. Not for a header with padding (small size
+    // types): it would write whatever is on the stack there.
     c.write(pos,
             Header{el_offset, used_size, used_size, false, origin->__fill_0__,
                    origin->__fill_1__, origin->__fill_2__});
@@ -513,6 +746,19 @@ detail::cista_overload serialize(
     c.write(pos + cista_member_offset(Type, allocated_size_), used_size);
     c.write(pos + cista_member_offset(Type, used_size_), used_size);
     c.write(pos + cista_member_offset(Type, self_allocated_), false);
+    if constexpr (detail::zero_padding_v<Ctx>) {
+      constexpr auto const range = [](offset_t const off, std::size_t const n) {
+        return detail::byte_range{static_cast<std::size_t>(off), n};
+      };
+      detail::zero_gaps(
+          c, pos, sizeof(Type),
+          std::array{
+              range(cista_member_offset(Type, el_), sizeof(origin->el_)),
+              range(cista_member_offset(Type, allocated_size_),
+                    sizeof(used_size)),
+              range(cista_member_offset(Type, used_size_), sizeof(used_size)),
+              range(cista_member_offset(Type, self_allocated_), 1U)});
+    }
   }
 
   if constexpr (Indexed && Ctx::TRACK_POINTERS) {
@@ -536,12 +782,12 @@ detail::cista_overload serialize(
                                  origin->used_size_, start);
     }
   }
-  return detail::cista_overload();
+  return detail::overload_tag(origin);
 }
 
 template <typename Ctx, typename Ptr>
-detail::cista_overload serialize(Ctx& c, generic_string<Ptr> const* origin,
-                                 offset_t const pos) {
+detail::cista_overload<generic_string<Ptr>> serialize(
+    Ctx& c, generic_string<Ptr> const* origin, offset_t const pos) {
   using Type = generic_string<Ptr>;
   using CharT = typename Type::CharT;
 
@@ -553,7 +799,7 @@ detail::cista_overload serialize(Ctx& c, generic_string<Ptr> const* origin,
                 convert_endian<Ctx::MODE>(origin->s_.s_[i]));
       }
     }
-    return detail::cista_overload();
+    return detail::overload_tag(origin);
   }
 
   auto const start =
@@ -581,38 +827,62 @@ detail::cista_overload serialize(Ctx& c, generic_string<Ptr> const* origin,
     c.write(pos, detail::string_header{false, false, origin->h_.__fill__, size,
                                        ptr_offset});
   } else {
+    if constexpr (sizeof(Type) > sizeof(origin->h_)) {
+      // The layout of a short string is longer than the one of a string on the
+      // heap (pointers of 4 bytes). The bytes after it are not part of the
+      // string: they may still hold the characters of a short string that it
+      // was before.
+      detail::write_zeros(c, pos + static_cast<offset_t>(sizeof(origin->h_)),
+                          sizeof(Type) - sizeof(origin->h_));
+    }
     c.write(pos + cista_member_offset(Type, h_.ptr_), ptr_offset);
     c.write(pos + cista_member_offset(Type, h_.size_), size);
     c.write(pos + cista_member_offset(Type, h_.self_allocated_), false);
   }
-  return detail::cista_overload();
+  return detail::overload_tag(origin);
 }
 
 template <typename Ctx, typename T, typename SizeType,
           template <typename> typename Vec, std::size_t Log2MaxEntriesPerBucket>
-detail::cista_overload serialize(
-    Ctx& c,
-    dynamic_fws_multimap_base<T, SizeType, Vec, Log2MaxEntriesPerBucket> const*
-        origin,
-    offset_t const pos) {
+detail::cista_overload<
+    dynamic_fws_multimap_base<T, SizeType, Vec, Log2MaxEntriesPerBucket>>
+serialize(Ctx& c,
+          dynamic_fws_multimap_base<T, SizeType, Vec,
+                                    Log2MaxEntriesPerBucket> const* origin,
+          offset_t const pos) {
   using Type =
       dynamic_fws_multimap_base<T, SizeType, Vec, Log2MaxEntriesPerBucket>;
+  if constexpr (detail::zero_padding_v<Ctx>) {
+    constexpr auto const range = [](offset_t const off,
+                                    std::size_t const size) {
+      return detail::byte_range{static_cast<std::size_t>(off), size};
+    };
+    detail::zero_gaps(
+        c, pos, sizeof(Type),
+        std::array{
+            range(cista_member_offset(Type, index_), sizeof(origin->index_)),
+            range(cista_member_offset(Type, data_), sizeof(origin->data_)),
+            range(cista_member_offset(Type, free_buckets_),
+                  sizeof(origin->free_buckets_)),
+            range(cista_member_offset(Type, element_count_),
+                  sizeof(origin->element_count_))});
+  }
   serialize(c, &origin->index_, pos + cista_member_offset(Type, index_));
   serialize(c, &origin->data_, pos + cista_member_offset(Type, data_));
   serialize(c, &origin->free_buckets_,
             pos + cista_member_offset(Type, free_buckets_));
   serialize(c, &origin->element_count_,
             pos + cista_member_offset(Type, element_count_));
-  return detail::cista_overload();
+  return detail::overload_tag(origin);
 }
 
 template <typename Ctx, typename Ptr>
-detail::cista_overload serialize(Ctx& c, generic_cstring<Ptr> const* origin,
-                                 offset_t const pos) {
+detail::cista_overload<generic_cstring<Ptr>> serialize(
+    Ctx& c, generic_cstring<Ptr> const* origin, offset_t const pos) {
   using Type = generic_cstring<Ptr>;
 
   if (origin->is_short()) {
-    return detail::cista_overload();
+    return detail::overload_tag(origin);
   }
 
   const auto* data = origin->data();
@@ -634,33 +904,33 @@ detail::cista_overload serialize(Ctx& c, generic_cstring<Ptr> const* origin,
   c.write(pos + cista_member_offset(Type, h_.self_allocated_), false);
   c.write(pos + cista_member_offset(Type, h_.minus_one_),
           static_cast<char>(-1));
-  return detail::cista_overload();
+  return detail::overload_tag(origin);
 }
 
 template <typename Ctx, typename Ptr>
-detail::cista_overload serialize(Ctx& c, basic_string<Ptr> const* origin,
-                                 offset_t const pos) {
+detail::cista_overload<basic_string<Ptr>> serialize(
+    Ctx& c, basic_string<Ptr> const* origin, offset_t const pos) {
   serialize(c, static_cast<generic_string<Ptr> const*>(origin), pos);
-  return detail::cista_overload();
+  return detail::overload_tag(origin);
 }
 
 template <typename Ctx, typename Ptr>
-detail::cista_overload serialize(Ctx& c, basic_string_view<Ptr> const* origin,
-                                 offset_t const pos) {
+detail::cista_overload<basic_string_view<Ptr>> serialize(
+    Ctx& c, basic_string_view<Ptr> const* origin, offset_t const pos) {
   serialize(c, static_cast<generic_string<Ptr> const*>(origin), pos);
-  return detail::cista_overload();
+  return detail::overload_tag(origin);
 }
 
 template <typename Ctx, typename Ptr>
-detail::cista_overload serialize(Ctx& c, basic_cstring<Ptr> const* origin,
-                                 offset_t const pos) {
+detail::cista_overload<basic_cstring<Ptr>> serialize(
+    Ctx& c, basic_cstring<Ptr> const* origin, offset_t const pos) {
   serialize(c, static_cast<generic_cstring<Ptr> const*>(origin), pos);
-  return detail::cista_overload();
+  return detail::overload_tag(origin);
 }
 
 template <typename Ctx, typename T, typename Ptr>
-detail::cista_overload serialize(Ctx& c, basic_unique_ptr<T, Ptr> const* origin,
-                                 offset_t const pos) {
+detail::cista_overload<basic_unique_ptr<T, Ptr>> serialize(
+    Ctx& c, basic_unique_ptr<T, Ptr> const* origin, offset_t const pos) {
   using Type = basic_unique_ptr<T, Ptr>;
 
   auto const start =
@@ -683,14 +953,15 @@ detail::cista_overload serialize(Ctx& c, basic_unique_ptr<T, Ptr> const* origin,
       serialize(c, ptr_cast(origin->el_), start);
     }
   }
-  return detail::cista_overload();
+  return detail::overload_tag(origin);
 }
 
 template <typename Ctx, typename T, template <typename> typename Ptr,
           typename GetKey, typename GetValue, typename Hash, typename Eq>
-detail::cista_overload serialize(
-    Ctx& c, hash_storage<T, Ptr, GetKey, GetValue, Hash, Eq> const* origin,
-    offset_t const pos) {
+detail::cista_overload<hash_storage<T, Ptr, GetKey, GetValue, Hash, Eq>>
+serialize(Ctx& c,
+          hash_storage<T, Ptr, GetKey, GetValue, Hash, Eq> const* origin,
+          offset_t const pos) {
   using Type = hash_storage<T, Ptr, GetKey, GetValue, Hash, Eq>;
 
   auto const start =
@@ -730,7 +1001,7 @@ detail::cista_overload serialize(
           convert_endian<Ctx::MODE>(origin->growth_left_));
 
   if constexpr (detail::zero_padding_v<Ctx>) {
-    // The bytes after self_allocated_, and the unused slots.
+    // The bytes after self_allocated_.
     constexpr auto const range = [](offset_t const off,
                                     std::size_t const size) {
       return detail::byte_range{static_cast<std::size_t>(off), size};
@@ -747,6 +1018,10 @@ detail::cista_overload serialize(
             range(cista_member_offset(Type, growth_left_),
                   sizeof(origin->growth_left_)),
             range(cista_member_offset(Type, self_allocated_), 1U)});
+  }
+  // A slot that is not in use holds what was there before: nothing, or an
+  // entry that was erased, with the members that serialize() would write as 0.
+  if constexpr (detail::zero_padding_v<Ctx> || detail::holds_skipped_v<T>) {
     if (origin->entries_ != nullptr) {
       for (auto i = 0U; i != origin->capacity_; ++i) {
         if (!Type::is_full(origin->ctrl_[i])) {
@@ -772,44 +1047,46 @@ detail::cista_overload serialize(
       }
     }
   }
-  return detail::cista_overload();
+  return detail::overload_tag(origin);
 }
 
 template <typename Ctx, typename Rep, typename Period>
-detail::cista_overload serialize(
+detail::cista_overload<std::chrono::duration<Rep, Period>> serialize(
     Ctx& c, std::chrono::duration<Rep, Period> const* origin,
     offset_t const pos) {
   static_assert(sizeof(origin->count()) == sizeof(*origin));
   c.write(pos, convert_endian<Ctx::MODE>(origin->count()));
-  return detail::cista_overload();
+  return detail::overload_tag(origin);
 }
 
 template <typename Ctx, typename Clock, typename Dur>
-detail::cista_overload serialize(
+detail::cista_overload<std::chrono::time_point<Clock, Dur>> serialize(
     Ctx& c, std::chrono::time_point<Clock, Dur> const* origin,
     offset_t const pos) {
   static_assert(sizeof(origin->time_since_epoch().count()) == sizeof(*origin));
   c.write(pos, convert_endian<Ctx::MODE>(origin->time_since_epoch().count()));
-  return detail::cista_overload();
+  return detail::overload_tag(origin);
 }
 
 template <typename Ctx, std::size_t Size>
-detail::cista_overload serialize(Ctx& c, bitset<Size> const* origin,
-                                 offset_t const pos) {
+detail::cista_overload<bitset<Size>> serialize(Ctx& c,
+                                               bitset<Size> const* origin,
+                                               offset_t const pos) {
   serialize(c, &origin->blocks_, pos);
-  return detail::cista_overload();
+  return detail::overload_tag(origin);
 }
 
 template <typename Ctx, typename T, std::size_t Size>
-detail::cista_overload serialize(Ctx& c, array<T, Size> const* origin,
-                                 offset_t const pos) {
+detail::cista_overload<array<T, Size>> serialize(Ctx& c,
+                                                 array<T, Size> const* origin,
+                                                 offset_t const pos) {
   detail::serialize_elements(c, origin->data(), Size, pos);
-  return detail::cista_overload();
+  return detail::overload_tag(origin);
 }
 
 template <typename Ctx, typename A, typename B>
-detail::cista_overload serialize(Ctx& c, pair<A, B> const* origin,
-                                 offset_t const pos) {
+detail::cista_overload<pair<A, B>> serialize(Ctx& c, pair<A, B> const* origin,
+                                             offset_t const pos) {
   using Type = decay_t<decltype(*origin)>;
   if constexpr (detail::zero_padding_v<Ctx>) {
     detail::zero_gaps(
@@ -827,12 +1104,13 @@ detail::cista_overload serialize(Ctx& c, pair<A, B> const* origin,
   if constexpr (!detail::ser_verbatim_v<Ctx, B>) {
     serialize(c, &origin->second, pos + cista_member_offset(Type, second));
   }
-  return detail::cista_overload();
+  return detail::overload_tag(origin);
 }
 
 template <typename Ctx, typename A, typename B>
-detail::cista_overload serialize(Ctx& c, std::pair<A, B> const* origin,
-                                 offset_t const pos) {
+detail::cista_overload<std::pair<A, B>> serialize(Ctx& c,
+                                                  std::pair<A, B> const* origin,
+                                                  offset_t const pos) {
   using Type = decay_t<decltype(*origin)>;
   if constexpr (detail::zero_padding_v<Ctx>) {
     detail::zero_gaps(
@@ -850,12 +1128,13 @@ detail::cista_overload serialize(Ctx& c, std::pair<A, B> const* origin,
   if constexpr (!detail::ser_verbatim_v<Ctx, B>) {
     serialize(c, &origin->second, pos + cista_member_offset(Type, second));
   }
-  return detail::cista_overload();
+  return detail::overload_tag(origin);
 }
 
 template <typename Ctx, typename... T>
-detail::cista_overload serialize(Ctx& c, variant<T...> const* origin,
-                                 offset_t const pos) {
+detail::cista_overload<variant<T...>> serialize(Ctx& c,
+                                                variant<T...> const* origin,
+                                                offset_t const pos) {
   using Type = decay_t<decltype(*origin)>;
   c.write(pos + cista_member_offset(Type, idx_),
           convert_endian<Ctx::MODE>(origin->idx_));
@@ -873,14 +1152,23 @@ detail::cista_overload serialize(Ctx& c, variant<T...> const* origin,
                 static_cast<std::size_t>(cista_member_offset(Type, idx_)),
                 sizeof(origin->idx_)},
             detail::byte_range{static_cast<std::size_t>(offset), active}});
+  } else if constexpr ((detail::holds_skipped_v<T> || ...)) {
+    // The storage after the active alternative can hold the rest of another
+    // one, with the members that its serialize() would have written as 0.
+    auto active = std::size_t{0U};
+    if (origin->idx_ != Type::NO_VALUE) {
+      origin->apply([&](auto&& t) { active = sizeof(t); });
+    }
+    detail::write_zeros(c, pos + offset + static_cast<offset_t>(active),
+                        sizeof(origin->storage_) - active);
   }
   origin->apply([&](auto&& t) { serialize(c, &t, pos + offset); });
-  return detail::cista_overload();
+  return detail::overload_tag(origin);
 }
 
 template <typename Ctx, typename T>
-detail::cista_overload serialize(Ctx& c, optional<T> const* origin,
-                                 offset_t const pos) {
+detail::cista_overload<optional<T>> serialize(Ctx& c, optional<T> const* origin,
+                                              offset_t const pos) {
   using Type = decay_t<decltype(*origin)>;
 
   if constexpr (detail::zero_padding_v<Ctx>) {
@@ -892,16 +1180,23 @@ detail::cista_overload serialize(Ctx& c, optional<T> const* origin,
                    detail::byte_range{static_cast<std::size_t>(
                                           cista_member_offset(Type, storage_)),
                                       origin->valid_ ? sizeof(T) : 0U}});
+  } else if constexpr (detail::holds_skipped_v<T>) {
+    // The value that an empty optional held before, with the members that its
+    // serialize() would have written as 0.
+    if (!origin->valid_) {
+      detail::write_zeros(c, pos + cista_member_offset(Type, storage_),
+                          sizeof(T));
+    }
   }
   if (origin->valid_) {
     serialize(c, &origin->value(), pos + cista_member_offset(Type, storage_));
   }
-  return detail::cista_overload();
+  return detail::overload_tag(origin);
 }
 
 template <typename Ctx, typename... T>
-detail::cista_overload serialize(Ctx& c, tuple<T...> const* origin,
-                                 cista::offset_t const offset) {
+detail::cista_overload<tuple<T...>> serialize(Ctx& c, tuple<T...> const* origin,
+                                              cista::offset_t const offset) {
   if constexpr (detail::zero_padding_v<Ctx>) {
     ::cista::apply(
         [&](auto&&... args) {
@@ -918,14 +1213,15 @@ detail::cista_overload serialize(Ctx& c, tuple<T...> const* origin,
         (serialize(c, &args, offset + offset_between(origin, &args)), ...);
       },
       *origin);
-  return detail::cista_overload();
+  return detail::overload_tag(origin);
 }
 
 template <typename Ctx, typename T, typename Tag>
-detail::cista_overload serialize(Ctx& c, strong<T, Tag> const* origin,
-                                 cista::offset_t const offset) {
+detail::cista_overload<strong<T, Tag>> serialize(Ctx& c,
+                                                 strong<T, Tag> const* origin,
+                                                 cista::offset_t const offset) {
   serialize(c, &origin->v_, offset);
-  return detail::cista_overload();
+  return detail::overload_tag(origin);
 }
 
 constexpr offset_t integrity_start(mode const m) noexcept {
@@ -1227,7 +1523,7 @@ void check(std::uint8_t const* const from, std::uint8_t const* const to) {
 
 // --- GENERIC ---
 template <typename Ctx, typename T>
-detail::generic_tag convert_endian_and_ptr(Ctx const& c, T* el) {
+detail::generic_tag<T> convert_endian_and_ptr(Ctx const& c, T* el) {
   using Type = decay_t<T>;
   if constexpr (std::is_pointer_v<Type>) {
     c.deserialize_ptr(el);
@@ -1237,27 +1533,95 @@ detail::generic_tag convert_endian_and_ptr(Ctx const& c, T* el) {
     CISTA_UNUSED_PARAM(c)
     CISTA_UNUSED_PARAM(el)
   }
-  return {};
+  return detail::generic_tag<T>();
 }
 
+namespace detail {
+
+// A bitvec with a vector for its blocks: T, or a base class of T. (Only
+// declared: for decltype.)
+template <typename T, template <typename> typename Ptr, bool Indexed,
+          typename SizeType, typename Key>
+basic_bitvec<basic_vector<T, Ptr, Indexed, SizeType>, Key> const* as_bitvec(
+    basic_bitvec<basic_vector<T, Ptr, Indexed, SizeType>, Key> const*);
+void as_bitvec(void const*);
+
+template <typename T, typename = void>
+struct is_bitvec : std::false_type {};
+template <typename T>
+struct is_bitvec<
+    T, std::enable_if_t<std::is_class_v<T> &&
+                        !std::is_void_v<std::remove_pointer_t<
+                            decltype(as_bitvec(std::declval<T const*>()))>>>>
+    : std::true_type {};
+
+// cista_members() of a bitvec lists the blocks only: the number of bits comes
+// from the buffer as it is, and decides which blocks are read.
 template <typename Ctx, typename T>
-detail::generic_tag check_state(Ctx const& c, T* el) {
+void check_bitvec_size(Ctx const& c, T const* el) {
+  using Type = std::remove_cv_t<std::remove_pointer_t<decltype(as_bitvec(el))>>;
+  auto const* const b = static_cast<Type const*>(el);
+  // The blocks are a member: in the first pass they are converted after this
+  // check.
+  auto const n_blocks = is_mode_enabled(Ctx::MODE, mode::_PHASE_II)
+                            ? b->blocks_.used_size_
+                            : convert_endian<Ctx::MODE>(b->blocks_.used_size_);
+  c.require(Type::num_blocks(b->size_) <= n_blocks, "bitvec size");
+}
+
+// An rtree: T, or a base class of T. (Only declared: for decltype.)
+template <typename DataType, template <typename, typename...> typename Vector,
+          std::uint32_t Dims, typename NumType, std::uint32_t MaxItems,
+          typename SizeType>
+basic_rtree<DataType, Vector, Dims, NumType, MaxItems, SizeType> const*
+as_rtree(
+    basic_rtree<DataType, Vector, Dims, NumType, MaxItems, SizeType> const*);
+void as_rtree(void const*);
+
+template <typename T, typename = void>
+struct is_rtree : std::false_type {};
+template <typename T>
+struct is_rtree<
+    T, std::enable_if_t<std::is_class_v<T> &&
+                        !std::is_void_v<std::remove_pointer_t<decltype(as_rtree(
+                            std::declval<T const*>()))>>>> : std::true_type {};
+
+template <typename Ctx, typename T>
+void check_rtree_nodes(Ctx const& c, T const* el) {
+  static_cast<std::remove_pointer_t<decltype(as_rtree(el))>*>(el)->check_nodes(
+      c);
+}
+
+}  // namespace detail
+
+template <typename Ctx, typename T>
+detail::generic_tag<T> check_state(Ctx const& c, T* el) {
   using Type = decay_t<T>;
   if constexpr (std::is_pointer_v<Type> && !std::is_same_v<Type, void*>) {
     c.check_ptr(*el);
+  } else if constexpr (detail::is_bitvec<Type>::value) {
+    detail::check_bitvec_size(c, el);
   } else {
     CISTA_UNUSED_PARAM(c)
     CISTA_UNUSED_PARAM(el)
   }
-  return {};
+  return detail::generic_tag<T>();
 }
 
 template <typename Ctx, typename T, typename Fn>
-detail::generic_tag recurse(Ctx& c, T* el, Fn&& fn) {
+detail::generic_tag<T> recurse(Ctx& c, T* el, Fn&& fn) {
   using Type = decay_t<T>;
   if constexpr (is_indexed_v<Type>) {
     fn(static_cast<typename T::value_type*>(el));
   } else if constexpr (to_tuple_works_v<Type>) {
+#if CISTA_BACKEND == CISTA_BACKEND_PACKS
+    static_assert(detail::has_cista_members_v<Type> ||
+                      !detail::inherits_container_members<Type>::value,
+                  "cista: the type inherits its members from a container, "
+                  "which has serialization functions of its own: they would "
+                  "not be called; make the container a member, or implement "
+                  "cista_members() or the functions for the type");
+#endif
     for_each_ptr_field(*el, [&](auto& f) { fn(f); });
   } else if constexpr (is_mode_enabled(Ctx::MODE, mode::_PHASE_II) &&
                        std::is_pointer_v<Type>) {
@@ -1269,11 +1633,11 @@ detail::generic_tag recurse(Ctx& c, T* el, Fn&& fn) {
     CISTA_UNUSED_PARAM(el)
     CISTA_UNUSED_PARAM(fn)
   }
-  return {};
+  return detail::generic_tag<T>();
 }
 
 template <typename Ctx, typename T>
-detail::generic_tag deserialize(Ctx const& c, T* el);
+detail::generic_tag<T> deserialize(Ctx const& c, T* el);
 
 namespace detail {
 
@@ -1286,7 +1650,7 @@ void deserialize_child(Ctx const& c, T* el) {
   if constexpr (std::is_void_v<T> || !des_children_checked_v<Ctx, Parent>) {
     deserialize(c, el);
   } else if constexpr (std::is_same_v<decltype(deserialize(c, el)),
-                                      generic_tag>) {
+                                      generic_tag<T>>) {
     deserialize_checked(c, el);
   } else {
     deserialize(c, el);  // a user overload
@@ -1306,13 +1670,28 @@ void deserialize_own_field(Ctx const& c, T* el, Object) {
   }
 }
 
+// Deserializes the elements of an array inside of an object that has been
+// checked.
+template <typename Ctx, typename T>
+void deserialize_elements(Ctx const& c, T* el, std::size_t const n) {
+  if constexpr (!des_verbatim_v<Ctx, T>) {
+    for (auto i = std::size_t{0U}; i != n; ++i) {
+      deserialize_child<T[1]>(c, el + i);
+    }
+  } else {
+    CISTA_UNUSED_PARAM(c)
+    CISTA_UNUSED_PARAM(el)
+    CISTA_UNUSED_PARAM(n)
+  }
+}
+
 }  // namespace detail
 
 template <typename Ctx, typename T>
-detail::generic_tag deserialize(Ctx const& c, T* el) {
+detail::generic_tag<T> deserialize(Ctx const& c, T* el) {
   c.check_ptr(el);
   detail::deserialize_checked(c, el);
-  return {};
+  return detail::generic_tag<T>();
 }
 
 #if CISTA_HAS_REFLECTION
@@ -1331,17 +1710,34 @@ void deserialize_members(Ctx const& c, T* el) {
 // The checks that annotations on the members of T ask for.
 template <typename Ctx, typename T>
 void check_enum_members(Ctx const& c, T const& el) {
-  template for (constexpr auto m : fields_v<T>) {
-    constexpr auto const checks = enum_member_checks(m);
-    if constexpr (checks.any()) {
+  template for (constexpr auto m : checked_enum_members_v<T>) {
+    constexpr auto const checks = enum_member_checks(m, has_cista_members_v<T>);
+    if constexpr (std::meta::is_bit_field(m)) {
+      check_enum<checks>(
+          c, static_cast<std::remove_cv_t<field_type_t<m>>>(el.[:m:]));
+    } else {
       check_enum<checks>(c, el.[:m:]);
     }
   }
-  template for (constexpr auto m : bit_fields_v<T>) {
-    constexpr auto const checks = enum_member_checks(m);
-    if constexpr (checks.any()) {
-      check_enum<checks>(
-          c, static_cast<std::remove_cv_t<field_type_t<m>>>(el.[:m:]));
+}
+
+// serialize() has written zeros for [[=cista::attr::skip]] members. (They are
+// not cleared here: the buffer can be read-only.)
+template <typename Ctx, typename T>
+void check_skipped_members(Ctx const& c, T const& el) {
+  auto const* const bytes =
+      reinterpret_cast<std::uint8_t const*>(std::addressof(el));
+  template for (constexpr auto r : skipped_bytes_v<T>) {
+    auto bits = std::uint8_t{0U};
+    for (auto i = r.offset_; i != r.offset_ + r.size_; ++i) {
+      bits = static_cast<std::uint8_t>(bits | bytes[i]);
+    }
+    c.require(bits == 0U, "skipped member is not zero");
+  }
+  template for (constexpr auto b : bit_field_bytes_v<T>) {
+    if constexpr (b.skipped_) {
+      c.require((bytes[b.offset_] & ~b.keep_mask_ & 0xFFU) == 0U,
+                "skipped member is not zero");
     }
   }
 }
@@ -1389,10 +1785,8 @@ void detail::deserialize_checked(Ctx const& c, T* el) {
                          !is_indexed_v<Type> &&
                          detail::is_reflected_aggregate_v<Type>) {
       detail::check_members<Ctx, Type>();
+      detail::check_loaded_bases<Ctx, Type>();
       detail::deserialize_members(c, el);
-      if constexpr (detail::des_enum_member_checks_v<Ctx, Type>) {
-        detail::check_enum_members(c, *el);
-      }
 #endif
     } else {
       // With a user overload for Type, nobody has checked the children yet:
@@ -1405,39 +1799,60 @@ void detail::deserialize_checked(Ctx const& c, T* el) {
         }
       });
     }
+#if CISTA_HAS_REFLECTION
+    // Last: the conversion of a member could have changed another one.
+    if constexpr (detail::is_cista_members_type_v<Type>) {
+      detail::check_cista_members<Type>();
+    }
+    if constexpr (detail::des_enum_member_checks_v<Ctx, Type>) {
+      detail::check_enum_members(c, *el);
+    }
+    if constexpr (detail::des_skipped_member_checks<Ctx, Type>()) {
+      detail::check_skipped_members(c, *el);
+    }
+#endif
+    // Not in check_state: the nodes have to be converted first.
+    if constexpr (is_mode_disabled(Ctx::MODE, mode::UNCHECKED) &&
+                  detail::is_rtree<Type>::value) {
+      detail::check_rtree_nodes(c, el);
+    }
   }
 }
 
 // --- PAIR<A,B> ---
 template <typename Ctx, typename A, typename B, typename Fn>
-detail::cista_overload recurse(Ctx&, pair<A, B>* el, Fn&& fn) {
+detail::cista_overload<pair<A, B>> recurse(Ctx&, pair<A, B>* el, Fn&& fn) {
   fn(&el->first);
   fn(&el->second);
-  return detail::cista_overload();
+  return detail::overload_tag(el);
 }
 
 template <typename Ctx, typename A, typename B, typename Fn>
-detail::cista_overload recurse(Ctx&, std::pair<A, B>* el, Fn&& fn) {
+detail::cista_overload<std::pair<A, B>> recurse(Ctx&, std::pair<A, B>* el,
+                                                Fn&& fn) {
   fn(&el->first);
   fn(&el->second);
-  return detail::cista_overload();
+  return detail::overload_tag(el);
 }
 
 // --- OFFSET_PTR<T> ---
 template <typename Ctx, typename T>
-detail::cista_overload convert_endian_and_ptr(Ctx const& c, offset_ptr<T>* el) {
+detail::cista_overload<offset_ptr<T>> convert_endian_and_ptr(
+    Ctx const& c, offset_ptr<T>* el) {
   c.convert_endian(el->offset_);
-  return detail::cista_overload();
+  return detail::overload_tag(el);
 }
 
 template <typename Ctx, typename T>
-detail::cista_overload check_state(Ctx const& c, offset_ptr<T>* el) {
+detail::cista_overload<offset_ptr<T>> check_state(Ctx const& c,
+                                                  offset_ptr<T>* el) {
   c.check_ptr(*el);
-  return detail::cista_overload();
+  return detail::overload_tag(el);
 }
 
 template <typename Ctx, typename T, typename Fn>
-detail::cista_overload recurse(Ctx& c, offset_ptr<T>* el, Fn&& fn) {
+detail::cista_overload<offset_ptr<T>> recurse(Ctx& c, offset_ptr<T>* el,
+                                              Fn&& fn) {
   if constexpr (is_mode_enabled(Ctx::MODE, mode::_PHASE_II)) {
     if (*el != nullptr && c.add_checked(el)) {
       fn(static_cast<T*>(*el));
@@ -1447,7 +1862,7 @@ detail::cista_overload recurse(Ctx& c, offset_ptr<T>* el, Fn&& fn) {
     CISTA_UNUSED_PARAM(el)
     CISTA_UNUSED_PARAM(fn)
   }
-  return detail::cista_overload();
+  return detail::overload_tag(el);
 }
 
 // --- VECTOR<T> ---
@@ -1465,16 +1880,17 @@ void convert_own_fields(Ctx const& c,
 
 template <typename Ctx, typename T, template <typename> typename Ptr,
           bool Indexed, typename TemplateSizeType>
-detail::cista_overload convert_endian_and_ptr(
-    Ctx const& c, basic_vector<T, Ptr, Indexed, TemplateSizeType>* el) {
+detail::cista_overload<basic_vector<T, Ptr, Indexed, TemplateSizeType>>
+convert_endian_and_ptr(Ctx const& c,
+                       basic_vector<T, Ptr, Indexed, TemplateSizeType>* el) {
   convert_own_fields(c, el, detail::object_unchecked{});
-  return detail::cista_overload();
+  return detail::overload_tag(el);
 }
 
 template <typename Ctx, typename T, template <typename> typename Ptr,
           bool Indexed, typename TemplateSizeType>
-detail::cista_overload check_state(
-    Ctx const& c, basic_vector<T, Ptr, Indexed, TemplateSizeType>* el) {
+detail::cista_overload<basic_vector<T, Ptr, Indexed, TemplateSizeType>>
+check_state(Ctx const& c, basic_vector<T, Ptr, Indexed, TemplateSizeType>* el) {
   c.check_ptr(el->el_,
               checked_multiplication(
                   static_cast<std::size_t>(el->allocated_size_), sizeof(T)));
@@ -1482,17 +1898,17 @@ detail::cista_overload check_state(
   c.require(!el->self_allocated_, "vec self-allocated");
   c.require(el->allocated_size_ == el->used_size_, "vec size mismatch");
   c.require((el->size() == 0U) == (el->el_ == nullptr), "vec size=0 <=> ptr=0");
-  return detail::cista_overload();
+  return detail::overload_tag(el);
 }
 
 template <typename Ctx, typename T, template <typename> typename Ptr,
           bool Indexed, typename TemplateSizeType, typename Fn>
-detail::cista_overload recurse(
+detail::cista_overload<basic_vector<T, Ptr, Indexed, TemplateSizeType>> recurse(
     Ctx&, basic_vector<T, Ptr, Indexed, TemplateSizeType>* el, Fn&& fn) {
   for (auto& m : *el) {  // NOLINT(clang-analyzer-core.NullDereference)
     fn(&m);
   }
-  return detail::cista_overload();
+  return detail::overload_tag(el);
 }
 
 // --- CSTRING ---
@@ -1507,14 +1923,15 @@ void convert_own_fields(Ctx const& c, generic_cstring<Ptr>* el, Object object) {
 }  // namespace detail
 
 template <typename Ctx, typename Ptr>
-detail::cista_overload convert_endian_and_ptr(Ctx const& c,
-                                              generic_cstring<Ptr>* el) {
+detail::cista_overload<generic_cstring<Ptr>> convert_endian_and_ptr(
+    Ctx const& c, generic_cstring<Ptr>* el) {
   convert_own_fields(c, el, detail::object_unchecked{});
-  return detail::cista_overload();
+  return detail::overload_tag(el);
 }
 
 template <typename Ctx, typename Ptr>
-detail::cista_overload check_state(Ctx const& c, generic_cstring<Ptr>* el) {
+detail::cista_overload<generic_cstring<Ptr>> check_state(
+    Ctx const& c, generic_cstring<Ptr>* el) {
   if (!el->is_short()) {
     c.require(el->h_.ptr_ != nullptr, "cstring: heap mode needs data");
     // The serializer writes the characters and a terminating zero.
@@ -1525,20 +1942,21 @@ detail::cista_overload check_state(Ctx const& c, generic_cstring<Ptr>* el) {
     c.require(!el->h_.self_allocated_, "cstring self-allocated");
     c.require(el->h_.ptr_[el->h_.size_] == '\0', "cstring terminator");
   }
-  return detail::cista_overload();
+  return detail::overload_tag(el);
 }
 
 template <typename Ctx, typename Ptr>
-detail::cista_overload convert_endian_and_ptr(Ctx const& c,
-                                              basic_cstring<Ptr>* el) {
+detail::cista_overload<basic_cstring<Ptr>> convert_endian_and_ptr(
+    Ctx const& c, basic_cstring<Ptr>* el) {
   convert_endian_and_ptr(c, static_cast<generic_cstring<Ptr>*>(el));
-  return detail::cista_overload();
+  return detail::overload_tag(el);
 }
 
 template <typename Ctx, typename Ptr>
-detail::cista_overload check_state(Ctx const& c, basic_cstring<Ptr>* el) {
+detail::cista_overload<basic_cstring<Ptr>> check_state(Ctx const& c,
+                                                       basic_cstring<Ptr>* el) {
   check_state(c, static_cast<generic_cstring<Ptr>*>(el));
-  return detail::cista_overload();
+  return detail::overload_tag(el);
 }
 
 // --- STRING ---
@@ -1553,14 +1971,15 @@ void convert_own_fields(Ctx const& c, generic_string<Ptr>* el, Object object) {
 }  // namespace detail
 
 template <typename Ctx, typename Ptr>
-detail::cista_overload convert_endian_and_ptr(Ctx const& c,
-                                              generic_string<Ptr>* el) {
+detail::cista_overload<generic_string<Ptr>> convert_endian_and_ptr(
+    Ctx const& c, generic_string<Ptr>* el) {
   convert_own_fields(c, el, detail::object_unchecked{});
-  return detail::cista_overload();
+  return detail::overload_tag(el);
 }
 
 template <typename Ctx, typename Ptr>
-detail::cista_overload check_state(Ctx const& c, generic_string<Ptr>* el) {
+detail::cista_overload<generic_string<Ptr>> check_state(
+    Ctx const& c, generic_string<Ptr>* el) {
   c.check_bool(el->s_.is_short_);
   if (!el->is_short()) {
     c.check_ptr(el->h_.ptr_,
@@ -1570,11 +1989,13 @@ detail::cista_overload check_state(Ctx const& c, generic_string<Ptr>* el) {
     c.require((el->h_.size_ == 0) == (el->h_.ptr_ == nullptr),
               "str size=0 <=> ptr=0");
   }
-  return detail::cista_overload();
+  return detail::overload_tag(el);
 }
 
 template <typename Ctx, typename Ptr, typename Fn>
-detail::cista_overload recurse(Ctx&, generic_string<Ptr>* el, Fn&& fn) {
+detail::cista_overload<generic_string<Ptr>> recurse(Ctx&,
+                                                    generic_string<Ptr>* el,
+                                                    Fn&& fn) {
   using Type = generic_string<Ptr>;
   if constexpr (sizeof(typename Type::CharT) > 1) {
     typename Type::CharT* s = el->data();
@@ -1583,45 +2004,49 @@ detail::cista_overload recurse(Ctx&, generic_string<Ptr>* el, Fn&& fn) {
       fn(&s[i]);
     }
   }
-  return detail::cista_overload();
+  return detail::overload_tag(el);
 }
 
 template <typename Ctx, typename Ptr>
-detail::cista_overload convert_endian_and_ptr(Ctx const& c,
-                                              basic_string<Ptr>* el) {
+detail::cista_overload<basic_string<Ptr>> convert_endian_and_ptr(
+    Ctx const& c, basic_string<Ptr>* el) {
   convert_endian_and_ptr(c, static_cast<generic_string<Ptr>*>(el));
-  return detail::cista_overload();
+  return detail::overload_tag(el);
 }
 
 template <typename Ctx, typename Ptr>
-detail::cista_overload check_state(Ctx const& c, basic_string<Ptr>* el) {
+detail::cista_overload<basic_string<Ptr>> check_state(Ctx const& c,
+                                                      basic_string<Ptr>* el) {
   check_state(c, static_cast<generic_string<Ptr>*>(el));
-  return detail::cista_overload();
+  return detail::overload_tag(el);
 }
 
 template <typename Ctx, typename Ptr, typename Fn>
-detail::cista_overload recurse(Ctx& c, basic_string<Ptr>* el, Fn&& fn) {
+detail::cista_overload<basic_string<Ptr>> recurse(Ctx& c, basic_string<Ptr>* el,
+                                                  Fn&& fn) {
   recurse(c, static_cast<generic_string<Ptr>*>(el), fn);
-  return detail::cista_overload();
+  return detail::overload_tag(el);
 }
 
 template <typename Ctx, typename Ptr>
-detail::cista_overload convert_endian_and_ptr(Ctx const& c,
-                                              basic_string_view<Ptr>* el) {
+detail::cista_overload<basic_string_view<Ptr>> convert_endian_and_ptr(
+    Ctx const& c, basic_string_view<Ptr>* el) {
   convert_endian_and_ptr(c, static_cast<generic_string<Ptr>*>(el));
-  return detail::cista_overload();
+  return detail::overload_tag(el);
 }
 
 template <typename Ctx, typename Ptr>
-detail::cista_overload check_state(Ctx const& c, basic_string_view<Ptr>* el) {
+detail::cista_overload<basic_string_view<Ptr>> check_state(
+    Ctx const& c, basic_string_view<Ptr>* el) {
   check_state(c, static_cast<generic_string<Ptr>*>(el));
-  return detail::cista_overload();
+  return detail::overload_tag(el);
 }
 
 template <typename Ctx, typename Ptr, typename Fn>
-detail::cista_overload recurse(Ctx& c, basic_string_view<Ptr>* el, Fn&& fn) {
+detail::cista_overload<basic_string_view<Ptr>> recurse(
+    Ctx& c, basic_string_view<Ptr>* el, Fn&& fn) {
   recurse(c, static_cast<generic_string<Ptr>*>(el), fn);
-  return detail::cista_overload();
+  return detail::overload_tag(el);
 }
 
 // --- UNIQUE_PTR<T> ---
@@ -1634,32 +2059,43 @@ void convert_own_fields(Ctx const& c, basic_unique_ptr<T, Ptr>* el,
 }  // namespace detail
 
 template <typename Ctx, typename T, typename Ptr>
-detail::cista_overload convert_endian_and_ptr(Ctx const& c,
-                                              basic_unique_ptr<T, Ptr>* el) {
+detail::cista_overload<basic_unique_ptr<T, Ptr>> convert_endian_and_ptr(
+    Ctx const& c, basic_unique_ptr<T, Ptr>* el) {
   convert_own_fields(c, el, detail::object_unchecked{});
-  return detail::cista_overload();
+  return detail::overload_tag(el);
 }
 
 template <typename Ctx, typename T, typename Ptr>
-detail::cista_overload check_state(Ctx const& c, basic_unique_ptr<T, Ptr>* el) {
+detail::cista_overload<basic_unique_ptr<T, Ptr>> check_state(
+    Ctx const& c, basic_unique_ptr<T, Ptr>* el) {
   c.check_bool(el->self_allocated_);
   c.require(!el->self_allocated_, "unique_ptr self-allocated");
-  return detail::cista_overload();
+  // The hooks of the pointer check it, but only the first pass calls them. If
+  // nobody checks the target when it is visited, the second pass has to do it
+  // here: the first one can have changed the pointer after its check.
+  if constexpr (is_mode_enabled(Ctx::MODE, mode::_PHASE_II) &&
+                !detail::has_user_load_hooks_v<Ctx, basic_unique_ptr<T, Ptr>>) {
+    c.check_ptr(el->el_);
+  }
+  return detail::overload_tag(el);
 }
 
 template <typename Ctx, typename T, typename Ptr, typename Fn>
-detail::cista_overload recurse(Ctx&, basic_unique_ptr<T, Ptr>* el, Fn&& fn) {
+detail::cista_overload<basic_unique_ptr<T, Ptr>> recurse(
+    Ctx&, basic_unique_ptr<T, Ptr>* el, Fn&& fn) {
   if (el->el_ != nullptr) {
     fn(static_cast<T*>(el->el_));
   }
-  return detail::cista_overload();
+  return detail::overload_tag(el);
 }
 
 // --- MUTABLE_FWS_MULTIMAP<T> ---
 template <typename Ctx, typename T, typename SizeType,
           template <typename> typename Vec, std::size_t Log2MaxEntriesPerBucket,
           typename Fn>
-detail::cista_overload recurse(
+detail::cista_overload<
+    dynamic_fws_multimap_base<T, SizeType, Vec, Log2MaxEntriesPerBucket>>
+recurse(
     Ctx&,
     dynamic_fws_multimap_base<T, SizeType, Vec, Log2MaxEntriesPerBucket>* el,
     Fn&& fn) {
@@ -1667,7 +2103,7 @@ detail::cista_overload recurse(
   fn(&el->data_);
   fn(&el->free_buckets_);
   fn(&el->element_count_);
-  return detail::cista_overload();
+  return detail::overload_tag(el);
 }
 
 // --- HASH_STORAGE<T> ---
@@ -1688,16 +2124,18 @@ void convert_own_fields(Ctx const& c,
 
 template <typename Ctx, typename T, template <typename> typename Ptr,
           typename GetKey, typename GetValue, typename Hash, typename Eq>
-detail::cista_overload convert_endian_and_ptr(
-    Ctx const& c, hash_storage<T, Ptr, GetKey, GetValue, Hash, Eq>* el) {
+detail::cista_overload<hash_storage<T, Ptr, GetKey, GetValue, Hash, Eq>>
+convert_endian_and_ptr(Ctx const& c,
+                       hash_storage<T, Ptr, GetKey, GetValue, Hash, Eq>* el) {
   convert_own_fields(c, el, detail::object_unchecked{});
-  return detail::cista_overload();
+  return detail::overload_tag(el);
 }
 
 template <typename Ctx, typename T, template <typename> typename Ptr,
           typename GetKey, typename GetValue, typename Hash, typename Eq>
-detail::cista_overload check_state(
-    Ctx const& c, hash_storage<T, Ptr, GetKey, GetValue, Hash, Eq>* el) {
+detail::cista_overload<hash_storage<T, Ptr, GetKey, GetValue, Hash, Eq>>
+check_state(Ctx const& c,
+            hash_storage<T, Ptr, GetKey, GetValue, Hash, Eq>* el) {
   using Type = decay_t<remove_pointer_t<decltype(el)>>;
   c.require(el->ctrl_ != nullptr, "hash storage: ctrl must be set");
   c.check_ptr(
@@ -1757,91 +2195,95 @@ detail::cista_overload check_state(
   c.require(std::min(Type::capacity_to_growth(el->capacity_) - el->size_,
                      total_growth_left) <= el->growth_left_,
             "hash storage: growth left");
-  return detail::cista_overload();
+  return detail::overload_tag(el);
 }
 
 template <typename Ctx, typename T, template <typename> typename Ptr,
           typename GetKey, typename GetValue, typename Hash, typename Eq,
           typename Fn>
-detail::cista_overload recurse(
-    Ctx&, hash_storage<T, Ptr, GetKey, GetValue, Hash, Eq>* el, Fn&& fn) {
+detail::cista_overload<hash_storage<T, Ptr, GetKey, GetValue, Hash, Eq>>
+recurse(Ctx&, hash_storage<T, Ptr, GetKey, GetValue, Hash, Eq>* el, Fn&& fn) {
   for (auto& m : *el) {
     fn(&m);
   }
-  return detail::cista_overload();
+  return detail::overload_tag(el);
 }
 
 // --- BITSET<SIZE> ---
 template <typename Ctx, std::size_t Size, typename Fn>
-detail::cista_overload recurse(Ctx&, bitset<Size>* el, Fn&& fn) {
+detail::cista_overload<bitset<Size>> recurse(Ctx&, bitset<Size>* el, Fn&& fn) {
   fn(&el->blocks_);
-  return detail::cista_overload();
+  return detail::overload_tag(el);
 }
 
 // --- ARRAY<T> ---
 template <typename Ctx, typename T, std::size_t Size, typename Fn>
-detail::cista_overload recurse(Ctx&, array<T, Size>* el, Fn&& fn) {
+detail::cista_overload<array<T, Size>> recurse(Ctx&, array<T, Size>* el,
+                                               Fn&& fn) {
   for (auto& m : *el) {
     fn(&m);
   }
-  return detail::cista_overload();
+  return detail::overload_tag(el);
 }
 
 // --- VARIANT<T...> ---
 template <typename Ctx, typename... T>
-detail::cista_overload convert_endian_and_ptr(Ctx const& c, variant<T...>* el) {
+detail::cista_overload<variant<T...>> convert_endian_and_ptr(
+    Ctx const& c, variant<T...>* el) {
   c.convert_endian(el->idx_);
-  return detail::cista_overload();
+  return detail::overload_tag(el);
 }
 
 template <typename Ctx, typename Fn, typename... T>
-detail::cista_overload recurse(Ctx&, variant<T...>* el, Fn&& fn) {
+detail::cista_overload<variant<T...>> recurse(Ctx&, variant<T...>* el,
+                                              Fn&& fn) {
   el->apply([&](auto&& t) { fn(&t); });
-  return detail::cista_overload();
+  return detail::overload_tag(el);
 }
 
 template <typename Ctx, typename... T>
-detail::cista_overload check_state(Ctx const& c, variant<T...>* el) {
+detail::cista_overload<variant<T...>> check_state(Ctx const& c,
+                                                  variant<T...>* el) {
   c.require(el->index() < sizeof...(T), "variant index");
-  return detail::cista_overload();
+  return detail::overload_tag(el);
 }
 
 // --- OPTIONAL<T> ---
 template <typename Ctx, typename T>
-detail::cista_overload check_state(Ctx const& c, optional<T>* el) {
+detail::cista_overload<optional<T>> check_state(Ctx const& c, optional<T>* el) {
   c.check_bool(el->valid_);
-  return detail::cista_overload();
+  return detail::overload_tag(el);
 }
 
 template <typename Ctx, typename Fn, typename T>
-detail::cista_overload recurse(Ctx&, optional<T>* el, Fn&& fn) {
+detail::cista_overload<optional<T>> recurse(Ctx&, optional<T>* el, Fn&& fn) {
   if (el->valid_) {
     fn(&(el->value()));
   }
-  return detail::cista_overload();
+  return detail::overload_tag(el);
 }
 
 // --- TUPLE<T...> ---
 template <typename Ctx, typename Fn, typename... T>
-detail::cista_overload recurse(Ctx&, tuple<T...>* el, Fn&& fn) {
+detail::cista_overload<tuple<T...>> recurse(Ctx&, tuple<T...>* el, Fn&& fn) {
   cista::apply([&](auto&&... args) { (fn(&args), ...); }, *el);
-  return detail::cista_overload();
+  return detail::overload_tag(el);
 }
 
 // --- TIMEPOINT ---
 template <typename Ctx, typename Clock, typename Dur>
-detail::cista_overload convert_endian_and_ptr(
-    Ctx const& c, std::chrono::time_point<Clock, Dur>* el) {
+detail::cista_overload<std::chrono::time_point<Clock, Dur>>
+convert_endian_and_ptr(Ctx const& c, std::chrono::time_point<Clock, Dur>* el) {
   c.convert_endian(*reinterpret_cast<typename Dur::rep*>(el));
-  return detail::cista_overload();
+  return detail::overload_tag(el);
 }
 
 // --- DURATION ---
 template <typename Ctx, typename Rep, typename Period>
-detail::cista_overload convert_endian_and_ptr(
-    Ctx const& c, std::chrono::duration<Rep, Period>* el) {
+detail::cista_overload<std::chrono::duration<Rep, Period>>
+convert_endian_and_ptr(Ctx const& c, std::chrono::duration<Rep, Period>* el) {
   c.convert_endian(*reinterpret_cast<Rep*>(el));
-  return detail::cista_overload();
+  return detail::overload_tag(el);
 }
 
 template <typename T, mode const Mode = mode::NONE>
