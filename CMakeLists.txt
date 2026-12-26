@@ -139,6 +139,11 @@ target_compile_options(cista-test-23 PRIVATE ${cista-compile-flags})
 target_link_libraries(cista-test-23 cista-doctest cista)
 target_compile_features(cista-test-23 PRIVATE cxx_std_23)
 
+# Benchmarks. Build one per backend and compare.
+add_executable(cista-bench-runtime EXCLUDE_FROM_ALL tools/bench/runtime.cc)
+target_link_libraries(cista-bench-runtime cista)
+target_compile_features(cista-bench-runtime PRIVATE cxx_std_17)
+
 foreach(t cista-test cista-test-23 cista-test-26 cista-test-single-header cista-test-single-header-26)
   if (TARGET ${t})
     target_compile_definitions(${t} PRIVATE CISTA_GOLDEN_DIR="${cista-golden-dir}")
