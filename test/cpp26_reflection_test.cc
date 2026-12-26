@@ -1600,7 +1600,9 @@ struct unused_storage {
   data::hash_set<account> set_;
   data::hash_map<std::uint32_t, account> map_;
   cista::optional<account> optional_;
-  cista::optional<cista::pair<std::uint32_t, cista::array<account, 2U>>>
+  // No padding after the key: the test below reads every byte of the buffer,
+  // and padding is copied as it is, which valgrind reports.
+  cista::optional<cista::pair<std::uint64_t, cista::array<account, 2U>>>
       nested_;
   data::variant<account, std::uint8_t> variant_;
 };
@@ -1644,7 +1646,7 @@ TEST_CASE_TEMPLATE(
     x.map_.emplace(i, account{i, "TOPSECRET"});
   }
   x.optional_ = account{30U, "TOPSECRET"};
-  x.nested_ = cista::pair<std::uint32_t, cista::array<account, 2U>>{
+  x.nested_ = cista::pair<std::uint64_t, cista::array<account, 2U>>{
       1U, {account{31U, "TOPSECRET"}, account{32U, "TOPSECRET"}}};
   x.variant_ = account{40U, "TOPSECRET"};
   CHECK(!has_token(cista::serialize<MODE>(x)));  // all of them alive
