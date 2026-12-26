@@ -1,9 +1,9 @@
 #pragma once
 
 // What the serializer knows about Cista's own functions and class templates:
-// the results of the overloads (overload_tags.h), and one description per
-// container (container_model). Every analysis derives its answer from that
-// description, so there is a single place to extend for a new container.
+// one description per container (container_model). Every analysis derives its
+// answer from that description, so there is a single place to extend for a new
+// container.
 
 #include <chrono>
 #include <cstddef>
@@ -13,7 +13,6 @@
 
 #include "cista/containers.h"
 #include "cista/endian/conversion.h"
-#include "cista/engine/overload_tags.h"
 #include "cista/mode.h"
 #include "cista/reflection/backend.h"
 #include "cista/reflection/for_each_field.h"
@@ -32,15 +31,6 @@ struct is_verbatim_integer_vector<basic_vector<T, Ptr, Indexed, SizeType>, Mode>
                           !endian_conversion_necessary<Mode>())> {};
 
 #if CISTA_HAS_REFLECTION
-
-// R is what the generic function returns for a T.
-template <typename R, typename T>
-inline constexpr bool is_generic_result_v = std::is_same_v<R, generic_tag<T>>;
-
-// R is what the generic function or Cista's own overload returns for a T.
-template <typename R, typename T>
-inline constexpr bool is_cista_result_v =
-    is_generic_result_v<R, T> || std::is_same_v<R, cista_overload<T>>;
 
 // True if the words of a T need no byte swap in this context. For numbers
 // that Cista always converts (floats inside of structs are never converted).

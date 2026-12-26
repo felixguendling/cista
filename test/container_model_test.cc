@@ -101,6 +101,12 @@ void for_each_container(Fn&& fn) {
 using save_t = cista::serialization_context<cista::buf<>, cista::mode::NONE>;
 using load_t = cista::deserialization_context<cista::mode::NONE>;
 
+// Not a container, but Cista has overloads for it.
+static_assert(
+    cista::detail::is_known_serialize_v<save_t, cista::offset_ptr<int>>);
+static_assert(
+    cista::detail::is_known_deserialize_v<load_t, cista::offset_ptr<int>>);
+
 // A type hash that reads the members of T describes any such type.
 template <typename T>
 constexpr bool is_hashed_by_structure =

@@ -6,12 +6,9 @@
 // generate_to_tuple, option CISTA_GENERATE_TO_TUPLE). Run clang-format on the
 // output afterwards.
 
-std::string var_list(unsigned num, bool address_of) {
+std::string var_list(unsigned num) {
   std::stringstream ss;
   for (auto i = 0U; i < num; ++i) {
-    if (address_of) {
-      ss << "&";
-    }
     ss << "p" << (i + 1);
     if (i != num - 1) {
       ss << ", ";
@@ -135,17 +132,21 @@ constexpr auto tie_fields(T& t, std::index_sequence<I...>) {
 #endif
 
 // with_members(t, fn) returns fn(member1, member2, ...).
+//
+// Bit-fields must not get through: a const& binds to a temporary copy of a
+// bit-field, and whoever keeps it reads a dead object or computes a wrong offset.
 #if CISTA_HAS_BINDING_PACKS
 // C++26 structured binding packs (P1061): no ladder, no member limit.
 template <typename T, typename Fn>
 constexpr decltype(auto) with_members(T& t, Fn&& fn) {
   auto& [... p] = t;
-  return fn(p...);
+  // The address of a bit-field does not compile.
+  return fn(*__builtin_addressof(p)...);
 }
 #else
 // C++17: count the members, then bind them with a generated ladder.
 template <typename T, typename Fn>
-inline decltype(auto) with_members(T& t, Fn&& fn) {
+inline decltype(auto) bind_members(T& t, Fn&& fn) {
   constexpr auto const a = arity<T>();
   static_assert(a <= )"
             << max_members << R"(, "Max. supported members: )" << max_members
@@ -157,13 +158,32 @@ inline decltype(auto) with_members(T& t, Fn&& fn) {
 
   for (auto i = 1U; i <= static_cast<unsigned>(max_members); ++i) {
     std::cout << R"( else if constexpr (a == )" << i << R"(U) {
-    auto& [)" << var_list(i, false)
+    auto& [)" << var_list(i)
               << R"(] = t;
     return fn()"
-              << var_list(i, false) << R"();
+              << var_list(i) << R"();
   })";
   }
   std::cout << R"(
+}
+
+// Takes every member by a reference to volatile, which binds to the member
+// itself or not at all: never to a temporary, so not to a bit-field. fn gets the
+// members without it, also those that are declared volatile. (Taking the
+// addresses in the ladder does the same, but makes the header 10% slower to
+// compile.)
+template <typename Fn>
+struct reject_bit_fields {
+  template <typename... Ts>
+  constexpr decltype(auto) operator()(Ts volatile&... p) const {
+    return fn_(const_cast<Ts&>(p)...);
+  }
+  Fn& fn_;
+};
+
+template <typename T, typename Fn>
+inline decltype(auto) with_members(T& t, Fn&& fn) {
+  return bind_members(t, reject_bit_fields<std::remove_reference_t<Fn>>{fn});
 }
 #endif
 

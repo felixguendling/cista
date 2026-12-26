@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "cista/engine/container_model.h"
+#include "cista/engine/overload_query.h"
 #include "cista/engine/save_analysis.h"
 #include "cista/indexed.h"
 #include "cista/mode.h"
@@ -28,46 +29,26 @@ struct object_unchecked {};
 
 #if CISTA_HAS_REFLECTION
 
-struct any_fn {
-  template <typename U>
-  void operator()(U*) const;
-};
-
-// The return types of the overloads that loading a T picks. Like
-// serialize_result_t, the calls are found through their arguments.
-template <typename Ctx, typename T>
-using convert_result_t = decltype(convert_endian_and_ptr(
-    std::declval<Ctx const&>(), std::declval<T*>()));
-template <typename Ctx, typename T>
-using check_state_result_t =
-    decltype(check_state(std::declval<Ctx const&>(), std::declval<T*>()));
-template <typename Ctx, typename T>
-using deserialize_result_t =
-    decltype(deserialize(std::declval<Ctx const&>(), std::declval<T*>()));
-template <typename Ctx, typename T>
-using recurse_result_t = decltype(recurse(
-    std::declval<Ctx const&>(), std::declval<T*>(), std::declval<any_fn>()));
-
 template <typename Ctx, typename T>
 inline constexpr bool is_generic_recurse_v =
-    is_generic_result_v<recurse_result_t<Ctx, T>, T>;
+    picked_recurse_v<Ctx, T> == picked::generic;
 
 // All four overloadable entry points of loading must be the generic ones.
 // If one of them were missed, a function of the user would be skipped.
 template <typename Ctx, typename T>
 inline constexpr bool is_generic_deserialize_v =
-    is_generic_result_v<convert_result_t<Ctx, T>, T> &&
-    is_generic_result_v<check_state_result_t<Ctx, T>, T> &&
-    is_generic_result_v<deserialize_result_t<Ctx, T>, T> &&
+    picked_convert_v<Ctx, T> == picked::generic &&
+    picked_check_state_v<Ctx, T> == picked::generic &&
+    picked_deserialize_v<Ctx, T> == picked::generic &&
     is_generic_recurse_v<Ctx, T>;
 
 // True if only Cista's own functions (generic or for a container) load a T.
 template <typename Ctx, typename T>
 inline constexpr bool is_known_deserialize_v =
-    is_cista_result_v<convert_result_t<Ctx, T>, T> &&
-    is_cista_result_v<check_state_result_t<Ctx, T>, T> &&
-    is_cista_result_v<deserialize_result_t<Ctx, T>, T> &&
-    is_cista_result_v<recurse_result_t<Ctx, T>, T>;
+    picked_convert_v<Ctx, T> != picked::user &&
+    picked_check_state_v<Ctx, T> != picked::user &&
+    picked_deserialize_v<Ctx, T> != picked::user &&
+    picked_recurse_v<Ctx, T> != picked::user;
 
 template <typename Ctx, typename T>
 consteval bool des_verbatim();
@@ -182,6 +163,11 @@ consteval bool des_skipped_member_checks() {
 template <typename Ctx, typename T>
 inline constexpr bool des_enum_member_checks_v =
     des_enum_member_checks<Ctx, T>();
+
+// True if deserialize(c, el) picks the generic function.
+template <typename Ctx, typename T>
+inline constexpr bool calls_generic_deserialize_v =
+    picked_deserialize_v<Ctx, T> == picked::generic;
 
 // See ser_bypassed_base_error_v.
 template <typename Ctx, typename T>
@@ -323,7 +309,7 @@ inline constexpr bool des_children_checked_v = des_children_checked<Ctx, T>();
 template <typename Ctx, typename T>
 inline constexpr bool converts_own_fields_v =
     des_children_checked_v<Ctx, T> &&
-    !is_generic_result_v<convert_result_t<Ctx, T>, T> &&
+    picked_convert_v<Ctx, T> == picked::container &&
     requires(Ctx const& c, T* el) {
       convert_own_fields(c, el, object_checked{});
     };
@@ -352,6 +338,9 @@ template <typename Ctx, typename T>
 constexpr bool des_skip_children() {
   return false;
 }
+
+template <typename Ctx, typename T>
+inline constexpr bool calls_generic_deserialize_v = false;
 
 template <typename Ctx, typename T>
 inline constexpr bool des_children_checked_v = false;

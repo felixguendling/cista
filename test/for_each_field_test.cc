@@ -69,3 +69,21 @@ TEST_CASE("for_each_field^_1") {
   current_time_req a;
   CHECK(std::vector<std::string>({"49", "1"}) == encode(a));
 }
+// Whether a member can be changed through a const object depends on the member.
+TEST_CASE("for_each_field, const object with a mutable member") {
+  struct cached {
+    mutable int cache_;
+    int value_;
+  };
+  cached const x{1, 2};
+  auto mutable_members = 0;
+  cista::for_each_field(x, [&](auto& m) {
+    if constexpr (!std::is_const_v<std::remove_reference_t<decltype(m)>>) {
+      m = 7;
+      ++mutable_members;
+    }
+  });
+  CHECK(mutable_members == 1);
+  CHECK(x.cache_ == 7);
+  CHECK(x.value_ == 2);
+}

@@ -22,6 +22,7 @@
 #include "cista/engine/byte_range.h"
 #include "cista/engine/container_model.h"
 #include "cista/engine/load_analysis.h"
+#include "cista/engine/overload_tags.h"
 #include "cista/engine/padding.h"
 #include "cista/engine/save_analysis.h"
 #include "cista/exception.h"
@@ -1649,8 +1650,7 @@ template <typename Parent, typename Ctx, typename T>
 void deserialize_child(Ctx const& c, T* el) {
   if constexpr (std::is_void_v<T> || !des_children_checked_v<Ctx, Parent>) {
     deserialize(c, el);
-  } else if constexpr (std::is_same_v<decltype(deserialize(c, el)),
-                                      generic_tag<T>>) {
+  } else if constexpr (calls_generic_deserialize_v<Ctx, T>) {
     deserialize_checked(c, el);
   } else {
     deserialize(c, el);  // a user overload

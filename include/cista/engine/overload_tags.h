@@ -9,31 +9,23 @@
 
 namespace cista::detail {
 
-// The reflection engine asks the compiler which overload a call would pick:
-// only types that the generic code handles are analysed, and every user or
-// container overload is respected.
+// The reflection engine asks the compiler which function a call would pick
+// (overload_query.h): only types that Cista's own functions handle are
+// analysed, and every overload of the user is respected. Only specializations
+// of Cista's functions are not seen.
 //
-// generic_tag<T>: what the generic functions return for a T. cista_overload<T>:
-// what Cista's own overload for the container T returns, so that the engine
-// can tell it from a user overload for the same type: a user may overload
-// serialize for array<my_type, 2>, for example. The analyses use what they know
-// about a Cista container only if Cista's own functions handle it.
+// cista_overload<T>: what Cista's own overload for the container T returns. If
+// a call returns it, the engine looks closer.
 //
-// The tags name the type, and they are const: a function of the user that
-// returns what one of Cista's functions returns must not be taken for it.
-//   - `auto serialize(Ctx& c, my_type const* el, offset_t pos) {
-//        ...; return cista::serialize(c, &el->member_, pos); }`
-//     returns the tag of the type of the member, not of my_type.
-//   - If it returns what Cista's function for my_type itself returns, `auto`
-//     drops the const. (Only decltype(auto) keeps it: such a function is taken
-//     for the one that it calls.)
+// generic_tag<T>: what the generic functions return for a T. As it is not void,
+// a specialization that returns void does not compile, instead of being left
+// out: it has to become an overload. (One that returns generic_tag<T> compiles,
+// and is left out.) In the same way, `return cista::serialize(...);` in a
+// function that returns void is a compile error.
 //
 // Without reflection nobody asks, and both are void: code that declares or
-// specializes a generic function with `void` keeps working. In a reflection
-// build this is a compile error, and so is `return cista::serialize(...);` in a
-// function that returns void. A forward declaration that returns
-// cista::detail::generic_tag<T> works in every build; a specialization has to
-// become an overload, because the engine does not see specializations.
+// specializes a generic function with `void` keeps working. A forward
+// declaration that returns cista::detail::generic_tag<T> works in every build.
 #if CISTA_HAS_REFLECTION
 
 template <typename T>

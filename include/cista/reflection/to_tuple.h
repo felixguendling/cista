@@ -105,17 +105,22 @@ constexpr auto tie_fields(T& t, std::index_sequence<I...>) {
 #endif
 
 // with_members(t, fn) returns fn(member1, member2, ...).
+//
+// Bit-fields must not get through: a const& binds to a temporary copy of a
+// bit-field, and whoever keeps it reads a dead object or computes a wrong
+// offset.
 #if CISTA_HAS_BINDING_PACKS
 // C++26 structured binding packs (P1061): no ladder, no member limit.
 template <typename T, typename Fn>
 constexpr decltype(auto) with_members(T& t, Fn&& fn) {
   auto& [... p] = t;
-  return fn(p...);
+  // The address of a bit-field does not compile.
+  return fn(*__builtin_addressof(p)...);
 }
 #else
 // C++17: count the members, then bind them with a generated ladder.
 template <typename T, typename Fn>
-inline decltype(auto) with_members(T& t, Fn&& fn) {
+inline decltype(auto) bind_members(T& t, Fn&& fn) {
   constexpr auto const a = arity<T>();
   static_assert(a <= 128, "Max. supported members: 128");
   if constexpr (a == 0) {
@@ -1590,6 +1595,25 @@ inline decltype(auto) with_members(T& t, Fn&& fn) {
               p117, p118, p119, p120, p121, p122, p123, p124, p125, p126, p127,
               p128);
   }
+}
+
+// Takes every member by a reference to volatile, which binds to the member
+// itself or not at all: never to a temporary, so not to a bit-field. fn gets
+// the members without it, also those that are declared volatile. (Taking the
+// addresses in the ladder does the same, but makes the header 10% slower to
+// compile.)
+template <typename Fn>
+struct reject_bit_fields {
+  template <typename... Ts>
+  constexpr decltype(auto) operator()(Ts volatile&... p) const {
+    return fn_(const_cast<Ts&>(p)...);
+  }
+  Fn& fn_;
+};
+
+template <typename T, typename Fn>
+inline decltype(auto) with_members(T& t, Fn&& fn) {
+  return bind_members(t, reject_bit_fields<std::remove_reference_t<Fn>>{fn});
 }
 #endif
 

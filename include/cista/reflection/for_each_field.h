@@ -40,7 +40,7 @@ constexpr void for_each_member(T& t, Fn&& fn) {
   } else {
 #if CISTA_HAS_BINDING_PACKS
     auto& [... p] = t;
-    (fn(p), ...);
+    (fn(*__builtin_addressof(p)), ...);  // no bit-fields: see with_members
 #else
     if constexpr (arity<Type>() <= max_members_visited_as_tuple) {
       std::apply([&](auto&&... args) { (fn(args), ...); },
@@ -75,7 +75,7 @@ constexpr bool all_members_of_both(T const& a, T const& b, Fn&& fn) {
       if constexpr (!has_cista_members_v<Type>) {
     auto& [... pa] = a;
     auto& [... pb] = b;
-    return (fn(pa, pb) && ...);
+    return (fn(*__builtin_addressof(pa), *__builtin_addressof(pb)) && ...);
   } else
 #endif
   {
@@ -134,7 +134,7 @@ auto member_types_of(T& t) {
 #if CISTA_HAS_BINDING_PACKS
     auto& [... p] = t;
     return type_list<
-        std::remove_cv_t<std::remove_reference_t<decltype(p)>>...>{};
+        std::remove_cvref_t<decltype(*__builtin_addressof(p))>...>{};
 #else
     return with_members(t, list_types{});
 #endif

@@ -16,6 +16,7 @@
 
 #include "cista/engine/byte_range.h"
 #include "cista/engine/container_model.h"
+#include "cista/engine/overload_query.h"
 #include "cista/indexed.h"
 #include "cista/mode.h"
 #include "cista/offset_t.h"
@@ -62,26 +63,19 @@ inline constexpr bool portable_v = legacy_accepts<T>();
 
 #if CISTA_HAS_REFLECTION
 
-// The return type of the overload that serialize(c, el, pos) picks for an el of
-// type Ptr. The call is found through the arguments (Ctx is a type of cista),
-// so it does not matter which overloads have been declared before this line.
-template <typename Ctx, typename Ptr>
-using serialize_result_t =
-    decltype(serialize(std::declval<Ctx&>(), std::declval<Ptr>(), offset_t{}));
-
 // Members and vector elements are saved through a T const*, the root, the
 // target of a unique_ptr and hash table entries through a T*. A user overload
 // that takes a T* is only picked for the latter: both have to be asked for.
 template <typename Ctx, typename T>
 inline constexpr bool is_generic_serialize_v =
-    is_generic_result_v<serialize_result_t<Ctx, T const*>, T> &&
-    is_generic_result_v<serialize_result_t<Ctx, T*>, T>;
+    picked_serialize_v<Ctx, T, T const*> == picked::generic &&
+    picked_serialize_v<Ctx, T, T*> == picked::generic;
 
 // True if only Cista's own functions (generic or for a container) save a T.
 template <typename Ctx, typename T>
 inline constexpr bool is_known_serialize_v =
-    is_cista_result_v<serialize_result_t<Ctx, T const*>, T> &&
-    is_cista_result_v<serialize_result_t<Ctx, T*>, T>;
+    picked_serialize_v<Ctx, T, T const*> != picked::user &&
+    picked_serialize_v<Ctx, T, T*> != picked::user;
 
 // True if one of Cista's container overloads saves a T.
 template <typename Ctx, typename T>

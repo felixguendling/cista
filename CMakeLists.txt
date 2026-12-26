@@ -4,7 +4,7 @@ if (NOT DEFINED PROJECT_NAME AND CISTA_HASH STREQUAL "FNV1A")
   set(CISTA_INSTALL ON)
 endif()
 
-project(cista LANGUAGES C CXX VERSION 0.7)
+project(cista LANGUAGES C CXX VERSION 0.8)
 
 include(GNUInstallDirs)
 
@@ -38,6 +38,8 @@ if ("${CMAKE_CXX_COMPILER_ID}" STREQUAL "Clang" OR
      -Wno-self-assign-overloaded
      -Wno-switch-default
      -Wno-c2y-extensions
+     -Wno-lifetime-safety-invalidation
+     -Wno-lifetime-safety-intra-tu-suggestions
      -Werror
   )
 elseif("${CMAKE_CXX_COMPILER_ID}" STREQUAL "GNU")
@@ -195,6 +197,9 @@ add_custom_command(
   > ${CMAKE_CURRENT_BINARY_DIR}/cista.h
   DEPENDS ${cista-include-files}
 )
+# The name of the file itself is a target with some generators only. The tests
+# depend on this target, so that a parallel build writes the file once.
+add_custom_target(cista-single-header DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/cista.h)
 
 file(GLOB_RECURSE cista-test-files test/*.cc)
 list(FILTER cista-test-files EXCLUDE REGEX "/test/(compile_fail|mixed_backends)/")
@@ -204,6 +209,7 @@ if (CISTA_64BIT_OFFSET AND CMAKE_SIZEOF_VOID_P EQUAL 4)
 endif()
 add_executable(cista-test-single-header EXCLUDE_FROM_ALL ${cista-test-files} ${CMAKE_CURRENT_BINARY_DIR}/cista.h)
 target_link_libraries(cista-test-single-header cista-doctest)
+add_dependencies(cista-test-single-header cista-single-header)
 target_include_directories(cista-test-single-header PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 target_compile_options(cista-test-single-header PRIVATE ${cista-compile-flags})
 target_compile_definitions(cista-test-single-header PRIVATE SINGLE_HEADER)
@@ -251,6 +257,7 @@ if (cista-cxx26-available)
 
   add_executable(cista-test-single-header-26 EXCLUDE_FROM_ALL ${cista-test-files} ${CMAKE_CURRENT_BINARY_DIR}/cista.h)
   target_link_libraries(cista-test-single-header-26 cista-doctest)
+  add_dependencies(cista-test-single-header-26 cista-single-header)
   target_include_directories(cista-test-single-header-26 PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
   target_compile_options(cista-test-single-header-26 PRIVATE ${cista-compile-flags} ${cista-reflection-flags})
   target_compile_definitions(cista-test-single-header-26 PRIVATE SINGLE_HEADER)
