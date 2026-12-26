@@ -5,6 +5,7 @@
 #include "cista/hash.h"
 #include "cista/indexed.h"
 #include "cista/reflection/to_tuple.h"
+#include "cista/type_hash/hashed_members.h"
 #include "cista/type_hash/type_name.h"
 
 namespace cista {
@@ -14,59 +15,32 @@ constexpr hash_t static_type2str_hash() noexcept {
   return hash_combine(hash(type_str<decay_t<T>>()), sizeof(T));
 }
 
-template <typename T>
-constexpr auto to_member_type_list() {
-  auto t = T{};
-  return cista::to_tuple(t);
-}
-
-template <typename T>
-using tuple_representation_t = decltype(to_member_type_list<T>());
-
+// The keys added so far, numbered in the order in which they were added.
 template <typename K, typename V, std::size_t Size>
 struct count_map {
-  using key_type = K;
-  using mapped_type = V;
-  struct value_type {
-    key_type first;
-    mapped_type second;
-  };
-  using const_iterator = typename std::array<value_type, Size>::const_iterator;
-
-  constexpr count_map() = default;
-
-  constexpr std::pair<mapped_type, bool> add(key_type k) noexcept {
-    auto const it = find(k);
-    if (it == end()) {
-      arr_[size_] = value_type{k, static_cast<mapped_type>(size_)};
-      auto const index = size_;
-      ++size_;
-      return {static_cast<mapped_type>(index), true};
-    } else {
-      return {it->second, false};
+  constexpr std::pair<V, bool> add(K const k) noexcept {
+    auto const* const it = find(k);
+    auto const inserted = it == end();
+    auto const number = static_cast<V>(it - begin());
+    if (inserted) {
+      keys_[size_++] = k;
     }
+    return {number, inserted};
   }
 
-  constexpr const_iterator find(key_type k) const noexcept {
-    for (auto it = begin(); it != end(); ++it) {
-      if (it->first == k) {
-        return it;
-      }
+  constexpr K const* find(K const k) const noexcept {
+    auto const* it = begin();
+    while (it != end() && *it != k) {
+      ++it;
     }
-    return end();
+    return it;
   }
 
-  constexpr const_iterator begin() const noexcept { return std::begin(arr_); }
-  constexpr const_iterator end() const noexcept {
-    return std::next(
-        begin(),
-        static_cast<
-            typename std::iterator_traits<const_iterator>::difference_type>(
-            size_));
-  }
+  constexpr K const* begin() const noexcept { return keys_; }
+  constexpr K const* end() const noexcept { return keys_ + size_; }
 
   std::size_t size_{0U};
-  std::array<value_type, Size> arr_{};
+  K keys_[Size]{};  // Not std::array: compilers copy it element by element
 };
 
 template <std::size_t NMaxTypes>
@@ -90,16 +64,11 @@ template <typename T, std::size_t NMaxTypes>
 constexpr hash_data<NMaxTypes> static_type_hash(T const*,
                                                 hash_data<NMaxTypes>) noexcept;
 
-template <typename Tuple, std::size_t NMaxTypes, std::size_t I>
-constexpr auto hash_tuple_element(hash_data<NMaxTypes> const h) noexcept {
-  using element_type = std::decay_t<std::tuple_element_t<I, Tuple>>;
-  return static_type_hash(null<element_type>(), h);
-}
-
-template <typename Tuple, std::size_t NMaxTypes, std::size_t... I>
-constexpr auto hash_tuple(Tuple const*, hash_data<NMaxTypes> h,
-                          std::index_sequence<I...>) noexcept {
-  ((h = hash_tuple_element<Tuple, NMaxTypes, I>(h)), ...);
+// (An array that the C++17 backend accepts is hashed as a pointer.)
+template <std::size_t NMaxTypes, typename... Ts>
+constexpr auto hash_type_list(detail::type_list<Ts...>,
+                              hash_data<NMaxTypes> h) noexcept {
+  ((h = static_type_hash(null<std::decay_t<Ts>>(), h)), ...);
   return h;
 }
 
@@ -116,7 +85,7 @@ constexpr hash_data<NMaxTypes> static_type_hash(
 
   if constexpr (is_pointer_v<Type>) {
     using PointeeType = remove_pointer_t<Type>;
-    if constexpr (std::is_same_v<std::remove_const_t<PointeeType>, void>) {
+    if constexpr (std::is_void_v<PointeeType>) {
       return h.combine(hash("void*"));
     } else {
       h = h.combine(hash("pointer"));
@@ -125,14 +94,29 @@ constexpr hash_data<NMaxTypes> static_type_hash(
   } else if constexpr (std::is_integral_v<Type>) {
     return h.combine(hash("i")).combine(sizeof(Type));
   } else if constexpr (std::is_scalar_v<Type>) {
-    return h.combine(static_type2str_hash<T>());
+    return h.combine(base_hash);
   } else {
     static_assert(to_tuple_works_v<Type>, "Please implement custom type hash.");
-    using tuple_t = tuple_representation_t<T>;
-    return hash_tuple<tuple_t>(
-        null<tuple_t>(), h.combine(hash("struct")),
-        std::make_index_sequence<std::tuple_size_v<tuple_t>>());
+    return hash_type_list(detail::hashed_members_t<Type>{},
+                          h.combine(hash("struct")));
   }
+}
+
+template <std::size_t Bits, std::size_t Size, std::size_t NMaxTypes>
+constexpr auto static_type_hash(detail::bit_field_shape<Bits, Size> const*,
+                                hash_data<NMaxTypes> const h) noexcept {
+  return h.combine(hash("bitfield")).combine(Bits).combine(Size);
+}
+
+template <std::size_t Offset, std::size_t Size, std::size_t Alignment,
+          std::size_t NMaxTypes>
+constexpr auto static_type_hash(
+    detail::skipped_shape<Offset, Size, Alignment> const*,
+    hash_data<NMaxTypes> const h) noexcept {
+  return h.combine(hash("skipped"))
+      .combine(Offset)
+      .combine(Size)
+      .combine(Alignment);
 }
 
 template <typename Rep, typename Period, std::size_t NMaxTypes>
@@ -226,6 +210,18 @@ template <typename Ptr, std::size_t NMaxTypes>
 constexpr auto static_type_hash(basic_string_view<Ptr> const*,
                                 hash_data<NMaxTypes> h) noexcept {
   return h.combine(hash("string"));
+}
+
+template <typename Ptr, std::size_t NMaxTypes>
+constexpr auto static_type_hash(generic_cstring<Ptr> const*,
+                                hash_data<NMaxTypes> h) noexcept {
+  return h.combine(hash("cstring"));
+}
+
+template <typename Ptr, std::size_t NMaxTypes>
+constexpr auto static_type_hash(basic_cstring<Ptr> const*,
+                                hash_data<NMaxTypes> h) noexcept {
+  return h.combine(hash("cstring"));
 }
 
 template <typename T, std::size_t NMaxTypes>

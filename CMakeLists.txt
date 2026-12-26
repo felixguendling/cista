@@ -225,6 +225,16 @@ if(CISTA_COVERAGE)
   set_target_properties(cista-test PROPERTIES LINK_FLAGS --coverage)
 endif()
 
+if ("${CMAKE_CXX_COMPILER_ID}" STREQUAL "GNU")
+  # -fsanitize=undefined changes what GCC accepts as a constant expression: the
+  # compile-time type hashes must still build, with the same values.
+  add_executable(cista-test-ubsan EXCLUDE_FROM_ALL test/type_hash_test.cc)
+  target_compile_options(cista-test-ubsan PRIVATE ${cista-compile-flags}
+    -fsanitize=undefined -fno-sanitize-recover=undefined)
+  target_link_libraries(cista-test-ubsan cista-doctest cista -fsanitize=undefined)
+  cista_pin_standard(cista-test-ubsan 17)
+endif()
+
 add_executable(cista-test-23 EXCLUDE_FROM_ALL ${cista-test-files})
 target_compile_options(cista-test-23 PRIVATE ${cista-compile-flags})
 target_link_libraries(cista-test-23 cista-doctest cista)

@@ -3,6 +3,14 @@
 #include <cinttypes>
 #include <string_view>
 
+// 1 if hash() and hash_combine() work during constant evaluation.
+#if defined(CISTA_XXH3) || defined(CISTA_WYHASH) || \
+    defined(CISTA_WYHASH_FASTEST)
+#define CISTA_HAS_CONSTEXPR_HASH 0
+#else
+#define CISTA_HAS_CONSTEXPR_HASH 1
+#endif
+
 namespace cista {
 
 #if defined(CISTA_XXH3)
@@ -115,16 +123,14 @@ constexpr auto const BASE_HASH = 14695981039346656037ULL;
 template <typename... Args>
 constexpr hash_t hash_combine(hash_t h, Args... val) noexcept {
   constexpr hash_t fnv_prime = 1099511628211ULL;
-  auto fnv = [&](auto arg) noexcept {
-    h = (h ^ static_cast<hash_t>(arg)) * fnv_prime;
-  };
-  ((fnv(val)), ...);
+  ((h = (h ^ static_cast<hash_t>(val)) * fnv_prime), ...);
   return h;
 }
 
 constexpr hash_t hash(std::string_view s, hash_t h = BASE_HASH) noexcept {
-  auto const ptr = s.data();
-  for (std::size_t i = 0U; i < s.size(); ++i) {
+  auto const* const ptr = s.data();
+  auto const size = s.size();
+  for (auto i = std::size_t{0U}; i != size; ++i) {
     h = hash_combine(h, static_cast<std::uint8_t>(ptr[i]));
   }
   return h;
