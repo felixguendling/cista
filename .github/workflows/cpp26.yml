@@ -1,0 +1,173 @@
+name: C++26 Build (GCC 16)
+
+# The C++26 backends (reflection engine and binding packs) are supported on
+# GCC only for now. The existing Linux and Windows workflows keep testing the
+# legacy backend unchanged.
+
+on:
+  push:
+    branches: [ master ]
+  pull_request:
+    branches: [ master ]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: gcc:16
+    strategy:
+      fail-fast: false
+      matrix:
+        config:
+          - name: Reflection Release
+            mode: Release
+            reflection: ON
+            packs: AUTO
+            targets: cista-test-26 cista-test-single-header-26 cista-test-mixed-backends
+            run: ./build/cista-test-26 && ./build/cista-test-single-header-26 && ./build/cista-test-mixed-backends
+            compile_fail: true
+          - name: Reflection Debug (valgrind)
+            mode: Debug
+            reflection: ON
+            packs: AUTO
+            zero_out: ON
+            targets: cista-test-26
+            run: valgrind --fair-sched=yes --error-exitcode=1 --show-reachable=yes --leak-check=full ./build/cista-test-26
+          - name: Reflection, conservative engine
+            # Every analysis gives its safe answer: the output must not change.
+            mode: Release
+            reflection: ON
+            packs: AUTO
+            cxxflags: -DCISTA_ENGINE_CONSERVATIVE
+            targets: cista-test-26
+            run: ./build/cista-test-26
+          - name: Reflection, run-time type hash
+            mode: Release
+            reflection: ON
+            packs: AUTO
+            cxxflags: -DCISTA_NO_CT_TYPE_HASH
+            targets: cista-test-26
+            run: ./build/cista-test-26
+          - name: Binding packs (C++26, no reflection)
+            mode: Release
+            reflection: OFF
+            packs: ON
+            targets: cista-test-26 cista-test-single-header-26
+            run: ./build/cista-test-26 && ./build/cista-test-single-header-26
+          - name: Legacy (C++26, no packs, no reflection)
+            mode: Release
+            reflection: OFF
+            packs: OFF
+            targets: cista-test-26
+            run: ./build/cista-test-26
+          - name: Legacy (C++17)
+            mode: Release
+            reflection: AUTO
+            packs: AUTO
+            targets: cista-test cista-test-single-header cista-test-ubsan
+            run: ./build/cista-test && ./build/cista-test-single-header && ./build/cista-test-ubsan
+
+    name: GCC 16 ${{ matrix.config.name }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install tools
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends cmake ninja-build valgrind python3
+
+      - name: CMake
+        run: |
+          cmake -G Ninja -S . -B build \
+            -DCISTA_FMT=OFF \
+            -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ \
+            -DCMAKE_BUILD_TYPE=${{ matrix.config.mode }} \
+            -DCMAKE_CXX_FLAGS="${{ matrix.config.cxxflags }}" \
+            -DCISTA_REFLECTION=${{ matrix.config.reflection }} \
+            -DCISTA_BINDING_PACKS=${{ matrix.config.packs }} \
+            -DCISTA_ZERO_OUT=${{ matrix.config.zero_out || 'OFF' }}
+
+      - name: Build
+        run: cmake --build build --target ${{ matrix.config.targets }}
+
+      - name: Run tests
+        run: ${{ matrix.config.run }}
+
+      - name: Compile-fail tests
+        if: matrix.config.compile_fail
+        run: cmake --build build --target cista-compile-fail-test
+
+  benchmarks:
+    runs-on: ubuntu-latest
+    container:
+      image: gcc:16
+      # perf_event_open for instruction counts
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install tools
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends cmake ninja-build python3 binutils
+
+      - name: Build
+        run: |
+          cmake -G Ninja -S . -B build -DCISTA_FMT=OFF -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++
+          cmake --build build --target cista-bench-runtime cista-bench-runtime-26
+
+      - name: Run-time benchmark
+        run: |
+          # Baseline: the headers of master, built as C++17, on this machine
+          # (instruction counts depend on the CPU and the C library).
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git fetch --depth=1 origin master
+          mkdir -p baseline && git archive FETCH_HEAD include | tar -x -C baseline
+          # Same flags as the CMake Release build of the benchmark targets.
+          g++ -std=c++17 -O3 -DNDEBUG -Ibaseline/include tools/bench/runtime.cc -o rt-baseline
+          ./rt-baseline --runs 1 > baseline.txt
+          ./build/cista-bench-runtime --runs 1 > legacy.txt
+          ./build/cista-bench-runtime-26 --runs 1 > engine.txt
+          cat baseline.txt engine.txt
+          # Same output everywhere, no backend above the baseline, and the
+          # engine meets its targets.
+          python3 tools/bench/compare.py --baseline baseline.txt legacy.txt
+          python3 tools/bench/compare.py --baseline baseline.txt \
+            --targets tools/bench/targets-engine.txt engine.txt
+
+      - name: Compile-time benchmark
+        run: |
+          for opt in -O0 -O2; do
+            python3 tools/bench/wide_structs.py --cxx g++ --std c++17 --opt=$opt
+            python3 tools/bench/wide_structs.py --cxx g++ --std c++26 --opt=$opt
+            python3 tools/bench/wide_structs.py --cxx g++ --std c++26 --flags=-freflection --opt=$opt
+          done
+
+  fuzz-replay:
+    # libFuzzer needs Clang; the engine needs GCC. Replay seeds and their
+    # mutations through the fuzz entry points with the reflection engine.
+    runs-on: ubuntu-latest
+    container: gcc:16
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install tools
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends cmake ninja-build
+
+      - name: Build and replay
+        run: |
+          cmake -G Ninja -S . -B build -DCISTA_FMT=OFF -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++
+          cmake --build build --target cista-fuzz-replay
