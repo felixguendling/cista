@@ -765,7 +765,7 @@ turn, in four rounds of two runs each, and the best time counts.
 This section is a summary. The [performance report](cpp26-performance-report.md) has the
 complete tables: times and instructions per workload at `-O2`, times at `-O3`, compile
 time at `-O0` and with Clang, the data of each workload and the method. Both were
-measured on `49ef3ca` with the later changes to loading and to `rtree`.
+measured on `6954641`.
 
 ### 11.1 Run time
 
@@ -920,8 +920,7 @@ cmake --build build --target cista-test-26 cista-compile-fail-test
 The workflow file has the options of the other configurations.
 
 Results of a local run on 2026-12-27, on Linux with GCC 16.2 unless noted. The code was
-`49ef3ca` with the changes that section 8.1 describes for types that Cista cannot read,
-for `strong` and for `rtree`, and with the faster saving of `rtree` (section 10.4):
+`6954641`:
 
 | Configuration | Program | Passed |
 |---|---|---|

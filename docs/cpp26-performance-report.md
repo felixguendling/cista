@@ -9,8 +9,7 @@ work on the `reflection` branch. Measured on 2026-12-27.
 | reflection C++17 | `reflection`, see below | `-std=c++17` |
 | reflection C++26 | the same | `-std=c++26 -freflection` |
 
-The `reflection` builds are `49ef3ca` with the later changes to loading and to
-`rtree`.
+The `reflection` builds are `6954641`.
 
 The compiler is GCC 16, except where a build is marked "Clang".
 
