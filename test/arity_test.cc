@@ -169,9 +169,10 @@ struct wide {
   int d;
 };
 
-// Not an aggregate, and its constructors leave a gap.
+// Not an aggregate, and its constructors leave a gap. (The first one does not
+// take an int: MSVC could not choose between it and the copy constructor.)
 struct constructor_gap {
-  explicit constructor_gap(int);
+  explicit constructor_gap(cista::detail::instance);
   constructor_gap(int, int);
   constructor_gap(int, int, int, int);
 };

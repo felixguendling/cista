@@ -547,11 +547,14 @@ void check_free_leaves() {
   }
 }
 
+// (Not a local constant: MSVC does not accept one in a generic lambda.)
+template <cista::mode Mode>
+inline constexpr auto const unchecked_v = Mode | cista::mode::UNCHECKED;
+
 template <cista::mode Mode>
 void check_crafted_tree() {
   using tree_t = tree<float>;
   using node_t = typename tree_t::node;
-  constexpr auto const UNCHECKED = Mode | cista::mode::UNCHECKED;
 
   auto t = tree_with_free_leaves<float>();
   auto const original = cista::serialize<Mode>(t);
@@ -598,8 +601,8 @@ void check_crafted_tree() {
     put<Mode>(buf, at, x);
     CHECK_THROWS(load<tree_t, Mode>(buf));
     CHECK(stays_inside<tree_t, Mode>(buf));
-    CHECK_NOTHROW(load<tree_t, UNCHECKED>(buf));
-    CHECK(stays_inside<tree_t, UNCHECKED>(buf));
+    CHECK_NOTHROW(load<tree_t, unchecked_v<Mode>>(buf));
+    CHECK(stays_inside<tree_t, unchecked_v<Mode>>(buf));
   };
   constexpr auto const MAX = std::numeric_limits<std::uint32_t>::max();
 
