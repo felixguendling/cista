@@ -1,5 +1,6 @@
 #include "doctest.h"
 
+#include <cstdint>
 #include <thread>
 #include <vector>
 
@@ -9,7 +10,7 @@
 #include "cista/atomic.h"
 #endif
 
-unsigned long get_random_number();
+std::uint64_t get_random_number();
 
 TEST_CASE("atomic fetch_or / fetch_and return the old value") {
   auto block = std::uint64_t{0b0101U};

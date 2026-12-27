@@ -2289,19 +2289,21 @@ check_state(Ctx const& c,
             hash_storage<T, Ptr, GetKey, GetValue, Hash, Eq>* el) {
   using Type = decay_t<remove_pointer_t<decltype(el)>>;
   c.require(el->ctrl_ != nullptr, "hash storage: ctrl must be set");
-  c.check_ptr(
-      el->entries_,
-      checked_addition(
-          checked_multiplication(
-              el->capacity_, static_cast<typename Type::size_type>(sizeof(T))),
-          checked_addition(el->capacity_, 1U, Type::WIDTH)));
-  c.check_ptr(el->ctrl_, checked_addition(el->capacity_, 1U, Type::WIDTH));
+
+  // The capacity has 64 bits on every platform. Do not let it wrap around to
+  // a small one where std::size_t has 32 bits.
+  auto const capacity = static_cast<std::size_t>(el->capacity_);
+  c.require(capacity == el->capacity_, "hash storage: capacity out of bounds");
+  auto const entries_size = checked_multiplication(capacity, sizeof(T));
+  auto const ctrl_size =
+      checked_addition(capacity, 1U, static_cast<std::size_t>(Type::WIDTH));
+  c.check_ptr(el->entries_, checked_addition(entries_size, ctrl_size));
+  c.check_ptr(el->ctrl_, ctrl_size);
   c.require(
       el->entries_ == nullptr ||
           reinterpret_cast<std::uint8_t const*>(ptr_cast(el->ctrl_)) ==
               reinterpret_cast<std::uint8_t const*>(ptr_cast(el->entries_)) +
-                  checked_multiplication(
-                      static_cast<std::size_t>(el->capacity_), sizeof(T)),
+                  entries_size,
       "hash storage: entries!=null -> ctrl = entries+capacity");
   c.require(
       (el->entries_ == nullptr) == (el->capacity_ == 0U && el->size_ == 0U),
@@ -2334,8 +2336,9 @@ check_state(Ctx const& c,
                 Type::is_empty(ctrl) ? empty + 1 : empty,
                 Type::is_full(ctrl) ? full + 1 : full,
                 Type::is_deleted(ctrl) ? deleted + 1 : deleted,
-                (Type::is_empty(ctrl) && el->was_never_full(static_cast<st_t>(
-                                             &ctrl - el->ctrl_))
+                (Type::is_empty(ctrl) &&
+                         el->was_never_full(
+                             static_cast<std::size_t>(&ctrl - el->ctrl_))
                      ? growth_left + 1
                      : growth_left)};
           });

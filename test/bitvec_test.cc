@@ -1,5 +1,6 @@
 #include "doctest.h"
 
+#include <cstdint>
 #include <sstream>
 #include <thread>
 #include <vector>
@@ -89,10 +90,10 @@ TEST_CASE("bitvec less than") {
   CHECK(ref_lt == uut_lt);
 }
 
-unsigned long get_random_number() {  // period 2^96-1
+std::uint64_t get_random_number() {  // period 2^96-1
   static std::uint64_t x = 123456789, y = 362436069, z = 521288629;
 
-  unsigned long t;
+  std::uint64_t t;
   x ^= x << 16;
   x ^= x >> 5;
   x ^= x << 1;
@@ -148,7 +149,7 @@ TEST_CASE("bitvec parallel") {
   b.resize(kBits);
 
   auto bits = std::vector<std::size_t>{};
-  bits.resize(b.size() * 0.2);
+  bits.resize(b.size() / 5U);
   std::generate(begin(bits), end(bits), [&]() {
     auto x = static_cast<std::uint32_t>(get_random_number() % b.size());
     b.set(x, true);
@@ -191,7 +192,7 @@ TEST_CASE("bitvec parallel mark store") {
   constexpr auto const kWorkers = 100U;
 
   auto bits = std::vector<std::size_t>{};
-  bits.resize(kBits * 0.5);
+  bits.resize(kBits / 2);
   std::generate(begin(bits), end(bits), [&]() {
     return static_cast<std::uint32_t>(get_random_number() % kBits);
   });

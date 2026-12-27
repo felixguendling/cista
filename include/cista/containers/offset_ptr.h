@@ -53,7 +53,11 @@ struct offset_ptr {
   operator T*() const noexcept { return get(); }
   T& operator*() const noexcept { return *get(); }
   T* operator->() const noexcept { return get(); }
-  T& operator[](std::size_t const i) const noexcept { return get()[i]; }
+
+  template <typename Int>
+  T& operator[](Int const i) const noexcept {
+    return get()[i];
+  }
 
   T* get() const noexcept {
     auto const ptr =

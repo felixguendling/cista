@@ -100,7 +100,7 @@ struct entry {
 };
 struct hash_entry {
   std::size_t operator()(entry const& e) const {
-    return cista::hashing<std::uint32_t>{}(e.key_);
+    return static_cast<std::size_t>(cista::hashing<std::uint32_t>{}(e.key_));
   }
 };
 struct equal_entry {
