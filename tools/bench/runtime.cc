@@ -6,7 +6,8 @@
 // - ns/op is the best of --runs runs (noisy, informational only).
 // - instructions/op is counted with perf_event_open in user space (Linux).
 //   It is stable enough to gate on. It is -1 when the counter is not
-//   available.
+//   available, as in most virtual machines: count_instructions.py counts with
+//   callgrind instead.
 // - bytes and fnv identify the output. Every backend must print the same
 //   values, so this also checks wire compatibility.
 //
@@ -33,6 +34,13 @@
 
 #if defined(__GLIBC__) || __has_include(<malloc.h>)
 #include <malloc.h>
+#endif
+
+#if __has_include(<valgrind/callgrind.h>)
+#include <valgrind/callgrind.h>
+#define BENCH_HAS_CALLGRIND 1
+#else
+#define BENCH_HAS_CALLGRIND 0
 #endif
 
 #include "cista/containers/rtree.h"
@@ -70,6 +78,9 @@ struct instr_counter {
   bool ok() const { return fd_ != -1; }
 
   void start() {
+#if BENCH_HAS_CALLGRIND
+    CALLGRIND_TOGGLE_COLLECT;
+#endif
 #if defined(__linux__)
     if (fd_ != -1) {
       ioctl(fd_, PERF_EVENT_IOC_RESET, 0);
@@ -79,6 +90,9 @@ struct instr_counter {
   }
 
   long long stop() {
+#if BENCH_HAS_CALLGRIND
+    CALLGRIND_TOGGLE_COLLECT;
+#endif
 #if defined(__linux__)
     if (fd_ != -1) {
       ioctl(fd_, PERF_EVENT_IOC_DISABLE, 0);
@@ -89,6 +103,20 @@ struct instr_counter {
     }
 #endif
     return -1;
+  }
+
+  // Under callgrind: writes what has been counted since the last call, for
+  // count_instructions.py. Does nothing otherwise.
+  static void dump(std::string const& workload, char const* operation,
+                   std::size_t const n) {
+#if BENCH_HAS_CALLGRIND
+    auto const label = workload + ' ' + operation + ' ' + std::to_string(n);
+    CALLGRIND_DUMP_STATS_AT(label.c_str());
+#else
+    (void)workload;
+    (void)operation;
+    (void)n;
+#endif
   }
 
   int fd_{-1};
@@ -522,6 +550,7 @@ int main(int argc, char** argv) {
           std::chrono::duration<double, std::nano>(t1 - t0).count() / reps);
       save_instr = instr < 0 ? -1 : instr / static_cast<long long>(reps);
     }
+    counter.dump(w.name_, "save", std::size_t{runs} * reps);
 
     if (w.read_back_) {
       out = w.read_back_();
@@ -564,6 +593,7 @@ int main(int argc, char** argv) {
       load_instr =
           instr_sum < 0 ? -1 : instr_sum / static_cast<long long>(reps);
     }
+    counter.dump(w.name_, "load", std::size_t{runs} * reps);
 
     std::printf("%s load %.1f %lld %zu %016llx\n", w.name_.c_str(), best_load,
                 load_instr, out.size(),

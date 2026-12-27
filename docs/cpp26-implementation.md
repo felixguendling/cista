@@ -869,8 +869,10 @@ python3 tools/bench/compare.py --baseline "$tmp/baseline.txt" "$tmp/engine.txt"
 ```
 
 `compare.py` fails if output bytes differ, or if a workload executes over 5% more
-instructions than the baseline. Counting them needs `perf_event_open`. Without it,
-pass `--allow-missing-counts`: only the bytes are compared then.
+instructions than the baseline. Counting them needs `perf_event_open`, which most
+virtual machines do not offer. There, run every benchmark program through
+`tools/bench/count_instructions.py`, which counts with callgrind; the CI job does so.
+Or pass `--allow-missing-counts`: only the bytes are compared then.
 
 `tools/bench/wide_structs.py` measures compile time. Its default is `-O0`, and
 `--perf` needs the `perf` tool. The four rows of the table in section 11.2:

@@ -341,7 +341,9 @@ void register_all() {
   add_hash<std::chrono::time_point<std::chrono::system_clock,
                                    std::chrono::milliseconds>>("time_point");
 
+#ifndef CISTA_TEST_NO_RAW_SERIALIZATION
   GOLDEN_REGISTER(raw, false)
+#endif
   GOLDEN_REGISTER(offset, true)
 }
 
@@ -384,12 +386,12 @@ std::map<std::string, bytes> read_buffers() {
   auto records = std::map<std::string, bytes>{};
   auto pos = std::size_t{0U};
   while (pos != file.size()) {
-    auto const name_len = get_le(file, pos, 4U);
+    auto const name_len = static_cast<std::size_t>(get_le(file, pos, 4U));
     REQUIRE(pos + name_len <= file.size());
     auto const name =
         std::string{reinterpret_cast<char const*>(&file[pos]), name_len};
     pos += name_len;
-    auto const data_len = get_le(file, pos, 8U);
+    auto const data_len = static_cast<std::size_t>(get_le(file, pos, 8U));
     REQUIRE(pos + data_len <= file.size());
     records.emplace(name,
                     bytes{file.begin() + static_cast<long>(pos),

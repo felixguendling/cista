@@ -974,7 +974,10 @@ TEST_SUITE("rtree") {
       // None of the bytes of a deleted entry occurs in an entry that stays.
       auto const secret = [] {
         auto x = num_t{};
-        std::memset(&x, 0x4E, sizeof(x));
+        // The highest byte of an integer stays 0, so that the area of a
+        // rectangle does not overflow.
+        std::memset(&x, 0x4E,
+                    sizeof(x) - (std::is_integral_v<num_t> ? 1U : 0U));
         return x;
       }();
       auto const corner = [&](unsigned const i) {
@@ -990,7 +993,8 @@ TEST_SUITE("rtree") {
         t.insert(corner(i), corner(i), data(i));
       }
       auto const secrets = [&] {
-        auto const b = cista::serialize<MODE>(t);
+        // (Not MODE: a local constant of the generic lambda around this one.)
+        auto const b = cista::serialize<decltype(mode)::value>(t);
         return std::count(b.begin(), b.end(), 0x4EU);
       };
       REQUIRE(secrets() != 0);

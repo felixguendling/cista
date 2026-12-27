@@ -209,7 +209,7 @@ struct basic_rtree {
         auto const enlarge = uarea - area;
         if (enlarge < j_enlarge) {
           j = i;
-          j_enlarge = enlarge;
+          j_enlarge = static_cast<NumType>(enlarge);
         }
       }
       return j;

@@ -668,7 +668,8 @@ TEST_CASE("a vector with a small size type is saved without stray bytes") {
   constexpr auto const last =
       static_cast<std::size_t>(cista_member_offset(narrow_vector, __fill_2__));
   constexpr auto const end = last + sizeof(v.__fill_2__);
-  static_assert(end < sizeof(v));
+  // With an offset_t of 4 bytes, nothing is left behind the last member.
+  static_assert(end < sizeof(v) || sizeof(cista::offset_t) == 4U);
   fill_bytes(v, end, sizeof(v), 0xABU);
   // The bytes of the object, not something from the stack.
   auto const buf = cista::serialize(v);
@@ -702,10 +703,6 @@ TEST_CASE("indexed containers can be loaded in every mode") {
     cista::indexed<data::string> s_;
     cista::indexed<data::vector<std::int32_t>> v_;
   };
-  struct raw_root {
-    cista::indexed<cista::raw::string> s_;
-    cista::indexed<cista::raw::vector<std::int32_t>> v_;
-  };
   auto const check = [](auto x, auto const mode) {
     using T = decltype(x);
     x.s_ = "a string that does not fit into the short buffer";
@@ -719,10 +716,15 @@ TEST_CASE("indexed containers can be loaded in every mode") {
   };
   check(offset_root{}, std::integral_constant<cista::mode, NATIVE>{});
   check(offset_root{}, std::integral_constant<cista::mode, BIG>{});
-  if constexpr (sizeof(void*) == sizeof(cista::offset_t)) {
-    check(raw_root{}, std::integral_constant<cista::mode, NATIVE>{});
-    check(raw_root{}, std::integral_constant<cista::mode, BIG>{});
-  }
+
+#ifndef CISTA_TEST_NO_RAW_SERIALIZATION
+  struct raw_root {
+    cista::indexed<cista::raw::string> s_;
+    cista::indexed<cista::raw::vector<std::int32_t>> v_;
+  };
+  check(raw_root{}, std::integral_constant<cista::mode, NATIVE>{});
+  check(raw_root{}, std::integral_constant<cista::mode, BIG>{});
+#endif
 }
 
 // These overloads accept no other template arguments for the context.

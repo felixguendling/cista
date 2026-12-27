@@ -104,10 +104,7 @@ jobs:
 
   benchmarks:
     runs-on: ubuntu-latest
-    container:
-      image: gcc:16
-      # perf_event_open for instruction counts
-      options: --privileged
+    container: gcc:16
     steps:
       - uses: actions/checkout@v5
 
@@ -116,7 +113,7 @@ jobs:
           DEBIAN_FRONTEND: noninteractive
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends cmake ninja-build python3 binutils
+          apt-get install -y --no-install-recommends cmake ninja-build python3 binutils valgrind
 
       - name: Build
         run: |
@@ -133,9 +130,14 @@ jobs:
           mkdir -p baseline && git archive FETCH_HEAD include | tar -x -C baseline
           # Same flags as the CMake Release build of the benchmark targets.
           g++ -std=c++17 -O3 -DNDEBUG -Ibaseline/include tools/bench/runtime.cc -o rt-baseline
-          ./rt-baseline --runs 1 > baseline.txt
-          ./build/cista-bench-runtime --runs 1 > legacy.txt
-          ./build/cista-bench-runtime-26 --runs 1 > engine.txt
+          # GitHub's machines have no hardware counters: count with callgrind.
+          count="python3 tools/bench/count_instructions.py"
+          $count ./rt-baseline --runs 1 > baseline.txt & baseline=$!
+          $count ./build/cista-bench-runtime --runs 1 > legacy.txt & legacy=$!
+          $count ./build/cista-bench-runtime-26 --runs 1 > engine.txt & engine=$!
+          wait $baseline
+          wait $legacy
+          wait $engine
           cat baseline.txt engine.txt
           # Same output everywhere, no backend above the baseline, and the
           # engine meets its targets.

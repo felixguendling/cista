@@ -15,6 +15,7 @@
 
 #include <cstddef>
 #include <algorithm>
+#include <iterator>
 #include <memory>
 #include <type_traits>
 #include <utility>
@@ -193,14 +194,15 @@ constexpr bool may_share_bytes() {
 #endif
 }
 
+// The ranges are sorted and do not overlap. (A binary search: a long array of
+// padded elements has a range per element, and is asked for every one of them.)
 template <typename T>
 bool is_padding_byte(std::size_t const offset) {
-  for (auto const& r : padding_bytes<T>()) {
-    if (r.contains(offset)) {
-      return true;
-    }
-  }
-  return false;
+  auto const& ranges = padding_bytes<T>();
+  auto const behind = std::upper_bound(
+      std::begin(ranges), std::end(ranges), offset,
+      [](std::size_t const x, byte_range const& r) { return x < r.offset_; });
+  return behind != std::begin(ranges) && std::prev(behind)->contains(offset);
 }
 
 }  // namespace cista::detail

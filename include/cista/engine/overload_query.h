@@ -239,7 +239,7 @@ namespace cista::detail::overload_query {
 
 struct ignore_fn {
   template <typename U>
-  void operator()(U*) const;
+  void operator()(U*) const {}
 };
 
 template <typename Ctx, typename T>

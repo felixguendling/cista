@@ -596,6 +596,14 @@ void serialize_members(Ctx& c, T const* origin, offset_t const pos) {
 
 #endif
 
+// True if every gap between the members is padding, to be written as 0. Not for
+// cista_members() types: they may leave members out on purpose.
+// (Not a local constant: MSVC does not accept one in an `if constexpr` inside
+// of a generic lambda.)
+template <typename Ctx, typename T>
+inline constexpr bool zeroes_all_gaps_v =
+    zero_padding_v<Ctx> && !has_cista_members_v<T>;
+
 // Without reflection, and for cista_members() types: the offsets, the shared
 // bytes and the padding are found at run time.
 template <typename Ctx, typename T>
@@ -606,9 +614,6 @@ void serialize_members_at_run_time(Ctx& c, T const* origin,
     check_cista_members<T>();
   }
 #endif
-  // Not for cista_members() types: they may leave members out on purpose.
-  constexpr auto const zero_gaps =
-      zero_padding_v<Ctx> && !has_cista_members_v<T>;
   if constexpr (zero_padding_v<Ctx> && has_cista_members_v<T>) {
     zero_unlisted_padding(c, origin, pos);
   }
@@ -617,7 +622,7 @@ void serialize_members_at_run_time(Ctx& c, T const* origin,
   for_each_ptr_field(*origin, [&](auto& member) {
     using Member = decay_t<std::remove_pointer_t<decay_t<decltype(member)>>>;
     auto const member_offset = offset_between(origin, member);
-    if constexpr (zero_gaps) {
+    if constexpr (zeroes_all_gaps_v<Ctx, T>) {
       auto const off = static_cast<std::size_t>(member_offset);
       if (off > covered) {
         write_zeros(c, pos + static_cast<offset_t>(covered), off - covered);
@@ -635,7 +640,7 @@ void serialize_members_at_run_time(Ctx& c, T const* origin,
       serialize(c, member, pos + member_offset);
     }
   });
-  if constexpr (zero_gaps) {
+  if constexpr (zeroes_all_gaps_v<Ctx, T>) {
     if (covered < sizeof(T)) {
       write_zeros(c, pos + static_cast<offset_t>(covered), sizeof(T) - covered);
     }
