@@ -117,6 +117,19 @@ using t = data::hash_map<child, int>;
 // ... usage, serialization as in the previous examples
 ```
 
+# C++26 Reflection
+
+Compiled as C++26 by GCC 16 or newer with `-freflection`, Cista reads types with
+static reflection. The serialized format stays the same.
+
+  - Faster: on average over the benchmarks (GCC 16, `-O2`), saves 2.5 times and loads 7.3 times as fast as before (C++17 builds: 1.7 and 3.8 times). The median save gains less: 1.7 times (C++17 builds: 1.3 times).
+  - One annotation for private members, base classes and bit-fields, instead of `cista_members()`.
+  - Annotations to skip members and to reject invalid enum values.
+  - Member names for printing, and a schema hash that notices renamed members.
+
+See [C++26 reflection engine](docs/cpp26-implementation.md) for how to use it and how it works.
+Upgrading? [Changes for existing code](docs/cpp26-implementation.md#8-changes-for-existing-code) also lists those that affect C++17 builds.
+
 # Benchmarks
 
 Have a look at the [benchmark repository](https://github.com/felixguendling/cpp-serialization-benchmark) for more details.
