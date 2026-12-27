@@ -13,6 +13,10 @@
 //   CISTA_GOLDEN_WRITE=1 ./cista-test -tc="golden*"
 // with a C++17 build of the release the corpus is meant to pin.
 
+#if defined(_MSC_VER)
+#define _CRT_SECURE_NO_WARNINGS  // std::getenv
+#endif
+
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>

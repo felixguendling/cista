@@ -1,8 +1,11 @@
 #include <algorithm>
 #include <array>
+#include <filesystem>
 #include <memory>
+#include <random>
 #include <set>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 #include "doctest.h"
@@ -17,6 +20,19 @@
 #include "cista/containers/vecvec.h"
 #include "cista/strong.h"
 #endif
+
+namespace {
+
+// A new file name in the directory for temporary files.
+std::string temp_file_name() {
+  static auto const prefix =
+      "cista-test-" + std::to_string(std::random_device{}()) + "-";
+  static auto count = 0U;
+  auto const name = prefix + std::to_string(count++);
+  return (std::filesystem::temp_directory_path() / name).string();
+}
+
+}  // namespace
 
 TEST_CASE("vecvec insert begin test") {
   using key = cista::strong<unsigned, struct x_>;
@@ -138,8 +154,8 @@ TEST_CASE("vecvec mmap") {
   using idx_t = cista::mmap_vec<cista::base_t<key>>;
   using data_t = cista::mmap_vec<char>;
 
-  auto idx = idx_t{cista::mmap{std::tmpnam(nullptr)}};
-  auto data = data_t{cista::mmap{std::tmpnam(nullptr)}};
+  auto idx = idx_t{cista::mmap{temp_file_name().c_str()}};
+  auto data = data_t{cista::mmap{temp_file_name().c_str()}};
   auto d =
       cista::basic_vecvec<key, data_t, idx_t>{std::move(data), std::move(idx)};
 
@@ -172,7 +188,7 @@ TEST_CASE("paged_vecvec mmap") {
     char x_{'x'};
   };
 
-  auto t = cista::mmap_vec<x>{cista::mmap(std::tmpnam(nullptr))};
+  auto t = cista::mmap_vec<x>{cista::mmap(temp_file_name().c_str())};
   t.push_back(x{'y'});
   CHECK_EQ(1, t.size());
   t.resize(5);
@@ -192,8 +208,9 @@ TEST_CASE("paged_vecvec mmap") {
   using data_t = cista::paged<cista::mmap_vec<char>>;
   using idx_t = cista::mmap_vec<data_t::page_t>;
 
-  auto idx = idx_t{cista::mmap{std::tmpnam(nullptr)}};
-  auto data = data_t{cista::mmap_vec<char>{cista::mmap{std::tmpnam(nullptr)}}};
+  auto idx = idx_t{cista::mmap{temp_file_name().c_str()}};
+  auto data =
+      data_t{cista::mmap_vec<char>{cista::mmap{temp_file_name().c_str()}}};
   auto d =
       cista::paged_vecvec<idx_t, data_t, key>{std::move(data), std::move(idx)};
 
@@ -226,7 +243,7 @@ TEST_CASE("paged_vecvec vector") {
   using data_t = cista::paged<cista::raw::vector<char>>;
   using idx_t = cista::mmap_vec<data_t::page_t>;
 
-  auto idx = idx_t{cista::mmap{std::tmpnam(nullptr)}};
+  auto idx = idx_t{cista::mmap{temp_file_name().c_str()}};
   auto data = data_t{};
   auto d =
       cista::paged_vecvec<idx_t, data_t, key>{std::move(data), std::move(idx)};

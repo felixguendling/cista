@@ -5,7 +5,11 @@
 #include <utility>
 #include <vector>
 
-#if __has_include(<ranges>)
+#if __has_include(<version>)
+#include <version>
+#endif
+
+#if defined(__cpp_lib_ranges_zip)
 #include <ranges>
 #endif
 
