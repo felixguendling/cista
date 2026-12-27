@@ -334,10 +334,9 @@ TEST_CASE("ZERO_PADDING writes zeros into bytes that carry no data") {
   constexpr auto const MODE = cista::mode::ZERO_PADDING;
   auto const buf = cista::serialize<MODE>(h);
 
-  // The root object's padding.
-  auto const root_padding =
-      std::vector<std::size_t>{4U, 5U, 6U, 7U};  // after n
-  for (auto const i : root_padding) {
+  // The root object's padding: after n. (There is none if offset_t has 4
+  // bytes.)
+  for (auto i = sizeof(h.n); i != offsetof(padding::holder, v); ++i) {
     CHECK(buf[i] == 0U);
   }
   // The padding inside the nested struct and inside the vector elements.

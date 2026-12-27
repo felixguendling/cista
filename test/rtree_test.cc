@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <fstream>
 #include <memory>
+#include <new>
 #include <random>
 #include <tuple>
 #include <type_traits>
@@ -22,6 +23,46 @@
 namespace cista {
 template <typename T, std::uint32_t Dims = 2U>
 using rtree = cista::raw::rtree<T, Dims>;
+}
+
+// For a buffer that is aligned for types with a larger alignment than the one
+// that the heap guarantees (8 bytes on 32bit Windows).
+template <typename T, std::size_t Alignment>
+struct aligned_allocator {
+  using value_type = T;
+
+  template <typename U>
+  struct rebind {
+    using other = aligned_allocator<U, Alignment>;
+  };
+
+  aligned_allocator() = default;
+  template <typename U>
+  aligned_allocator(aligned_allocator<U, Alignment> const&) noexcept {}
+
+  T* allocate(std::size_t const n) {
+    return static_cast<T*>(
+        ::operator new(n * sizeof(T), std::align_val_t{Alignment}));
+  }
+  void deallocate(T* const p, std::size_t) noexcept {
+    ::operator delete(p, std::align_val_t{Alignment});
+  }
+
+  friend bool operator==(aligned_allocator const&, aligned_allocator const&) {
+    return true;
+  }
+  friend bool operator!=(aligned_allocator const&, aligned_allocator const&) {
+    return false;
+  }
+};
+
+template <cista::mode Mode, std::size_t Alignment, typename T>
+auto serialize_aligned(T& x) {
+  using buf_t =
+      std::vector<std::uint8_t, aligned_allocator<std::uint8_t, Alignment>>;
+  auto b = cista::buf<buf_t>{};
+  cista::serialize<Mode>(b, x);
+  return std::move(b.buf_);
 }
 
 // HELPER FUNCTIONS
@@ -1216,8 +1257,9 @@ TEST_SUITE("rtree") {
                 entry const& e) { return e.id_ == i; });
       }
 
-      // Saved, loaded, saved and loaded again.
-      auto buf = cista::serialize<MODE>(d);
+      // Saved, loaded, saved and loaded again. The position of the targets
+      // depends on the address of the buffer, unless it is aligned for them.
+      auto buf = serialize_aligned<MODE, alignof(target)>(d);
       auto const saved = buf;
       for (auto round = 0U; round != 2U; ++round) {
         data* l = nullptr;
@@ -1233,7 +1275,7 @@ TEST_SUITE("rtree") {
                         });
         CHECK(found == 40U);
         // Entries that are not in use do not turn into pointers.
-        auto again = cista::serialize<MODE>(*l);
+        auto again = serialize_aligned<MODE, alignof(target)>(*l);
         CHECK(again == saved);
         buf = std::move(again);
       }
