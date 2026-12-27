@@ -185,6 +185,11 @@ namespace detail {
 // Protects the ranges while the object that contains them is serialized.
 template <typename Ctx>
 struct protect_shared_bytes {
+  // False positive: the destructor takes the address of node_ out again.
+#if defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 12
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdangling-pointer"
+#endif
   protect_shared_bytes(Ctx& c, byte_range const* ranges, std::size_t const n,
                        offset_t const pos)
       : c_{c}, node_{ranges, n, pos, c.protected_} {
@@ -192,6 +197,9 @@ struct protect_shared_bytes {
       c_.protected_ = &node_;
     }
   }
+#if defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 12
+#pragma GCC diagnostic pop
+#endif
   ~protect_shared_bytes() { c_.protected_ = node_.next_; }
   protect_shared_bytes(protect_shared_bytes const&) = delete;
   protect_shared_bytes& operator=(protect_shared_bytes const&) = delete;

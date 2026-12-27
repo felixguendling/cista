@@ -527,7 +527,7 @@ struct basic_rtree {
   node_idx_t node_new(kind const node_kind) {
     if (m_.free_list_ == node_idx_t::invalid()) {
       auto& new_node = nodes_.emplace_back();
-      std::memset(&new_node, 0U, sizeof(node));
+      std::memset(static_cast<void*>(&new_node), 0, sizeof(node));
       new_node.kind_ = node_kind;
       return node_idx_t{nodes_.size() - 1U};
     } else {

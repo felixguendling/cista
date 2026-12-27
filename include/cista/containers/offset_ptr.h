@@ -19,7 +19,7 @@ template <typename T, typename Enable = void>
 struct offset_ptr {
   constexpr offset_ptr() noexcept = default;
   constexpr offset_ptr(std::nullptr_t) noexcept : offset_{NULLPTR_OFFSET} {}
-  offset_ptr(T const* p) noexcept : offset_{ptr_to_offset(p)} {}
+  offset_ptr(T const* p) noexcept { offset_ = ptr_to_offset(p); }
 
   offset_ptr& operator=(T const* p) noexcept {
     offset_ = ptr_to_offset(p);
@@ -108,7 +108,7 @@ template <typename T>
 struct offset_ptr<T, std::enable_if_t<std::is_same_v<void, T>>> {
   constexpr offset_ptr() noexcept = default;
   constexpr offset_ptr(std::nullptr_t) noexcept : offset_{NULLPTR_OFFSET} {}
-  offset_ptr(T const* p) noexcept : offset_{ptr_to_offset(p)} {}
+  offset_ptr(T const* p) noexcept { offset_ = ptr_to_offset(p); }
 
   offset_ptr& operator=(T const* p) noexcept {
     offset_ = ptr_to_offset(p);

@@ -50,7 +50,16 @@ struct dynamic_fws_multimap_base {
     bucket(bucket<false> const& b) : multimap_{b.multimap_}, index_{b.index_} {}
 
     size_type index() const noexcept { return index_; }
+    // False positive: GCC follows the path where index_ is empty, but a bucket
+    // always refers to an existing entry.
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Warray-bounds"
+#endif
     size_t size() const noexcept { return get_index().size_; }
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
     size_type capacity() const noexcept { return get_index().capacity_; }
     bool empty() const noexcept { return size() == 0; }
 

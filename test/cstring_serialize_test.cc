@@ -64,7 +64,7 @@ TEST_CASE("u16string serialization with additional checks") {
 
   cista::byte_buf buf_s = cista::serialize<mode>(s_s),
                   buf_l = cista::serialize<mode>(s_l);
-  u16string *serialized_s, *serialized_l;
+  u16string *serialized_s = nullptr, *serialized_l = nullptr;
 
   CHECK_NOTHROW(serialized_s = cista::deserialize<u16string, mode>(buf_s));
   CHECK(*serialized_s == U16STR_SHORT_CORNER_CASE);
@@ -152,7 +152,7 @@ TEST_CASE("u32string serialization with additional checks") {
 
   cista::byte_buf buf_s = cista::serialize<mode>(s_s),
                   buf_l = cista::serialize<mode>(s_l);
-  u32string *serialized_s, *serialized_l;
+  u32string *serialized_s = nullptr, *serialized_l = nullptr;
 
   CHECK_NOTHROW(serialized_s = cista::deserialize<u32string, mode>(buf_s));
   CHECK(*serialized_s == U32STR_SHORT_CORNER_CASE);

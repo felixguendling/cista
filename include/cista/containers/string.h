@@ -76,12 +76,20 @@ struct generic_string {
 
   bool is_short() const noexcept { return s_.is_short_; }
 
+  // False positive: GCC does not see that is_short_ excludes the inline buffer.
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wfree-nonheap-object"
+#endif
   void reset() noexcept {
     if (!h_.is_short_ && h_.ptr_ != nullptr && h_.self_allocated_) {
       std::free(data());
     }
     h_ = heap{};
   }
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
 
   void set_owning(std::basic_string<CharT> const& s) {
     set_owning(s.data(), static_cast<msize_t>(s.size()));
