@@ -1013,14 +1013,12 @@ TEST_SUITE("rtree") {
       using tree_t = cista::offset::rtree<std::uint64_t, 2U, num_t, 4U>;
       using coord_t = typename tree_t::coord_t;
       // None of the bytes of a deleted entry occurs in an entry that stays.
-      auto const secret = [] {
-        auto x = num_t{};
-        // The highest byte of an integer stays 0, so that the area of a
-        // rectangle does not overflow.
-        std::memset(&x, 0x4E,
-                    sizeof(x) - (std::is_integral_v<num_t> ? 1U : 0U));
-        return x;
-      }();
+      // The highest byte of an integer stays 0, so that the area of a rectangle
+      // does not overflow. (Not const and initialized by a lambda: MSVC then
+      // ignores the memset and uses 0 in optimized builds.)
+      auto secret = num_t{};
+      std::memset(&secret, 0x4E,
+                  sizeof(secret) - (std::is_integral_v<num_t> ? 1U : 0U));
       auto const corner = [&](unsigned const i) {
         return i % 2U == 0U
                    ? coord_t{static_cast<num_t>(i), static_cast<num_t>(1)}
