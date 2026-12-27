@@ -507,11 +507,12 @@ consteval bool has_no_serializer(node_kind const k, std::meta::info) {
   return k == node_kind::unknown;
 }
 
-// Empty, or the message for a T that contains a type without a serializer.
-template <typename Ctx, typename T>
-consteval std::string_view make_serializer_error() {
-  auto const path =
-      type_search{^^is_known_serialize_v, ^^Ctx, &has_no_serializer}.find(^^T);
+// Empty, or the message for a t that contains a type that Cista cannot read and
+// that no function of the user handles: where the type is, then the problem.
+consteval std::string_view unreadable_type_error(
+    std::meta::info const is_known, std::meta::info const ctx,
+    std::meta::info const t, std::string_view const problem) {
+  auto const path = type_search{is_known, ctx, &has_no_serializer}.find(t);
   if (path.empty()) {
     return {};
   }
@@ -519,15 +520,16 @@ consteval std::string_view make_serializer_error() {
   for (auto i = path.size() - 1U; i != 0U; --i) {
     s += path_step(path[i], path[i - 1U]);
   }
-  s += " (type " + qualified_name_str(path.front()) +
-       ") has no serializer; implement cista_members() or serialize() for it, "
-       "or mark it [[=cista::attr::reflect]]";
+  s += " (type " + qualified_name_str(path.front()) + ") ";
+  s += problem;
   return std::define_static_string(s);
 }
 
 template <typename Ctx, typename T>
-inline constexpr std::string_view serializer_error_v =
-    make_serializer_error<Ctx, T>();
+inline constexpr std::string_view serializer_error_v = unreadable_type_error(
+    ^^is_known_serialize_v, ^^Ctx, ^^T,
+    "has no serializer; implement cista_members() or serialize() for it, or "
+    "mark it [[=cista::attr::reflect]]");
 
 #else  // without reflection: the answers that are always safe
 

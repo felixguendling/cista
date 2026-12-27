@@ -229,3 +229,75 @@ inline constexpr picked picked_recurse_v =
 }  // namespace cista::detail
 
 #endif
+
+// The question that every build can ask, also without constraints: is there any
+// function for a T that is preferred to the generic one, of Cista or of the
+// user? The twins here are not constrained. If only the generic function fits,
+// it and its twin fit equally well, so the call is ambiguous. If another
+// overload is preferred to it, that one is preferred to both.
+namespace cista::detail::overload_query {
+
+struct ignore_fn {
+  template <typename U>
+  void operator()(U*) const;
+};
+
+template <typename Ctx, typename T>
+void serialize(Ctx&, T const*, offset_t);
+// Also a twin of Cista's function for a strong<>, which leaves everything to
+// the function for its value: only a function of the user counts.
+template <typename Ctx, typename T, typename Tag>
+void serialize(Ctx&, strong<T, Tag> const*, offset_t);
+template <typename Ctx, typename T>
+void convert_endian_and_ptr(Ctx const&, T*);
+template <typename Ctx, typename T>
+void check_state(Ctx const&, T*);
+template <typename Ctx, typename T>
+void deserialize(Ctx const&, T*);
+template <typename Ctx, typename T, typename Fn>
+void recurse(Ctx&, T*, Fn&&);
+
+// With a T*: Cista saves some objects through one, so functions of the user may
+// take it. A function that takes a T const* accepts it, too.
+template <typename Ctx, typename T, typename = void>
+struct has_serialize : std::false_type {};
+template <typename Ctx, typename T>
+struct has_serialize<
+    Ctx, T,
+    std::void_t<decltype(serialize(std::declval<Ctx&>(), std::declval<T*>(),
+                                   offset_t{}))>> : std::true_type {};
+
+template <typename Ctx, typename T, typename = void>
+struct has_convert : std::false_type {};
+template <typename Ctx, typename T>
+struct has_convert<Ctx, T,
+                   std::void_t<decltype(convert_endian_and_ptr(
+                       std::declval<Ctx const&>(), std::declval<T*>()))>>
+    : std::true_type {};
+
+template <typename Ctx, typename T, typename = void>
+struct has_check_state : std::false_type {};
+template <typename Ctx, typename T>
+struct has_check_state<Ctx, T,
+                       std::void_t<decltype(check_state(
+                           std::declval<Ctx const&>(), std::declval<T*>()))>>
+    : std::true_type {};
+
+template <typename Ctx, typename T, typename = void>
+struct has_deserialize : std::false_type {};
+template <typename Ctx, typename T>
+struct has_deserialize<Ctx, T,
+                       std::void_t<decltype(deserialize(
+                           std::declval<Ctx const&>(), std::declval<T*>()))>>
+    : std::true_type {};
+
+template <typename Ctx, typename T, typename = void>
+struct has_recurse : std::false_type {};
+template <typename Ctx, typename T>
+struct has_recurse<
+    Ctx, T,
+    std::void_t<decltype(recurse(std::declval<Ctx const&>(), std::declval<T*>(),
+                                 std::declval<ignore_fn>()))>>
+    : std::true_type {};
+
+}  // namespace cista::detail::overload_query

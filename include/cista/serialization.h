@@ -28,6 +28,7 @@
 #include "cista/exception.h"
 #include "cista/free_self_allocated.h"
 #include "cista/hash.h"
+#include "cista/mmap.h"
 #include "cista/mode.h"
 #include "cista/offset_t.h"
 #include "cista/reflection/backend.h"
@@ -1609,11 +1610,99 @@ detail::generic_tag<T> check_state(Ctx const& c, T* el) {
   return detail::generic_tag<T>();
 }
 
+namespace detail {
+
+// True if there is a function for a T that loading calls, not a generic one.
+template <typename Ctx, typename T>
+struct has_load_function
+    : std::disjunction<overload_query::has_convert<Ctx, T>,
+                       overload_query::has_check_state<Ctx, T>,
+                       overload_query::has_recurse<Ctx, T>,
+                       overload_query::has_deserialize<Ctx, T>> {};
+
+// The parts of a mode for loading that also exist when saving.
+constexpr mode saving_mode(mode const m) noexcept {
+  return m & (mode::WITH_VERSION | mode::WITH_STATIC_VERSION |
+              mode::WITH_SCHEMA_HASH | mode::WITH_INTEGRITY |
+              mode::SERIALIZE_BIG_ENDIAN);
+}
+
+// True if there is a serialize() for a T, not the generic one. Loading does not
+// know how the buffer was written, and a function can be limited to one target
+// or mode: this asks for the targets of Cista, with what the mode for loading
+// has in common with saving, with NONE, and with the mode for loading.
+//
+// The order matters: the question instantiates a function that returns auto,
+// and no other question follows once a function is found. So the mode for
+// loading, with flags that such a function may never have seen, comes last.
+template <mode Mode, typename T>
+struct has_serialize_in_mode
+    : std::disjunction<
+          overload_query::has_serialize<
+              serialization_context<buf<byte_buf>, Mode>, T>,
+          overload_query::has_serialize<serialization_context<file, Mode>, T>,
+          overload_query::has_serialize<serialization_context<buf<mmap>, Mode>,
+                                        T>> {};
+
+template <typename Ctx, typename T>
+struct has_save_function
+    : std::disjunction<
+          has_serialize_in_mode<saving_mode(Ctx::MODE), T>,
+          has_serialize_in_mode<mode::NONE, T>,
+          has_serialize_in_mode<
+              Ctx::MODE & mode{~static_cast<std::underlying_type_t<mode>>(
+                              mode::_CONST | mode::_PHASE_II)},
+              T>> {};
+
+// True if there is any function for a T. With one for loading, the question for
+// serialize() is not asked: a serialize() that returns auto may not compile for
+// the targets of Cista.
+template <typename Ctx, typename T>
+struct has_function
+    : std::disjunction<has_load_function<Ctx, T>, has_save_function<Ctx, T>> {};
+
+// False if nothing would load a T: Cista cannot read its members, and there is
+// no function for it. Its pointers would be neither converted nor checked.
+//
+// With a serialize() of its own, a type is known to its author, who may have
+// nothing to do when loading.
+template <typename Ctx, typename T>
+constexpr bool can_be_loaded() {
+  if constexpr (!std::is_class_v<T> || to_tuple_works_v<T> || is_indexed_v<T> ||
+                is_strong_v<T> || std::numeric_limits<T>::is_integer) {
+    return true;
+  } else {
+    return has_function<Ctx, T>::value;
+  }
+}
+
+// True if the value of the strong<> T is visited like a member: to load it, or
+// to free what it has allocated since (free_self_allocated_context). The
+// generic convert_endian_and_ptr converts a strong integer itself. Any function
+// of the user for the strong<> itself is responsible for the value, too: it may
+// have converted it already, or saved something else.
+template <typename Ctx, typename T>
+constexpr bool visits_strong_value() {
+  if constexpr (is_strong_v<T> && !std::numeric_limits<T>::is_integer) {
+    // The functions of the user are for loading: ask with a context for it.
+    using load_context = std::conditional_t<
+        std::is_same_v<std::remove_const_t<Ctx>, free_self_allocated_context>,
+        deserialization_context<mode::NONE>, std::remove_const_t<Ctx>>;
+    return !has_function<load_context, T>::value;
+  } else {
+    return false;
+  }
+}
+
+}  // namespace detail
+
 template <typename Ctx, typename T, typename Fn>
 detail::generic_tag<T> recurse(Ctx& c, T* el, Fn&& fn) {
   using Type = decay_t<T>;
   if constexpr (is_indexed_v<Type>) {
     fn(static_cast<typename T::value_type*>(el));
+  } else if constexpr (detail::visits_strong_value<Ctx, Type>()) {
+    fn(&el->v_);
   } else if constexpr (to_tuple_works_v<Type>) {
 #if CISTA_BACKEND == CISTA_BACKEND_PACKS
     static_assert(detail::has_cista_members_v<Type> ||
@@ -1644,6 +1733,20 @@ namespace detail {
 
 template <typename Ctx, typename T>
 void deserialize_checked(Ctx const& c, T* el);
+
+template <typename Ctx, typename T>
+constexpr void check_can_be_loaded() {
+#if CISTA_HAS_REFLECTION
+  if constexpr (!can_be_loaded<Ctx, T>()) {
+    static_assert(can_be_loaded<Ctx, T>(), loader_error_v<Ctx, T>);
+  }
+#else
+  static_assert(can_be_loaded<Ctx, T>(),
+                "cista: the type cannot be loaded, because its members cannot "
+                "be read; implement cista_members() or deserialize() for it, "
+                "or an empty check_state() if loading has nothing to do");
+#endif
+}
 
 // Deserializes a child of a Parent whose own checks have passed.
 template <typename Parent, typename Ctx, typename T>
@@ -1758,6 +1861,7 @@ void detail::deserialize_checked(Ctx const& c, T* el) {
       }
     }
   } else {
+    detail::check_can_be_loaded<Ctx, Type>();
     if constexpr (is_mode_disabled(Ctx::MODE, mode::_PHASE_II)) {
       if constexpr (detail::converts_own_fields_v<Ctx, Type>) {
         convert_own_fields(c, el, detail::object_checked{});

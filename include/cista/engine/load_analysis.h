@@ -169,6 +169,15 @@ template <typename Ctx, typename T>
 inline constexpr bool calls_generic_deserialize_v =
     picked_deserialize_v<Ctx, T> == picked::generic;
 
+// The message for a T that cannot be loaded, see check_can_be_loaded. It names
+// the path from T, not from the root.
+template <typename Ctx, typename T>
+inline constexpr std::string_view loader_error_v = unreadable_type_error(
+    ^^is_known_deserialize_v, ^^Ctx, ^^T,
+    "cannot be loaded; implement cista_members() or deserialize() for it, mark "
+    "it [[=cista::attr::reflect]], or implement an empty check_state() if "
+    "loading has nothing to do");
+
 // See ser_bypassed_base_error_v.
 template <typename Ctx, typename T>
 inline constexpr std::string_view des_bypassed_base_error_v =
@@ -206,6 +215,8 @@ consteval bool des_verbatim() {
     // Class types with a numeric_limits specialization (strong<int>) are
     // converted by the generic convert_endian_and_ptr.
     return word_verbatim_v<Ctx, T>;
+  } else if constexpr (is_strong_v<T>) {
+    return des_verbatim_v<Ctx, typename T::value_t>;
   } else if constexpr (is_reflected_aggregate_v<T>) {
     if constexpr (des_enum_member_checks_v<Ctx, T> ||
                   des_skipped_member_checks<Ctx, T>()) {
@@ -229,7 +240,9 @@ consteval bool des_verbatim() {
   } else if constexpr (to_tuple_works_v<T>) {
     return false;
   } else {
-    return true;  // the generic hooks do nothing for such a type
+    // The generic hooks do nothing for a union. A class is not skipped, so that
+    // the static_assert in check_can_be_loaded sees it.
+    return !std::is_class_v<T>;
   }
 }
 
