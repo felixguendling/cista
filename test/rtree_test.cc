@@ -35,6 +35,23 @@ void fill_rand_rect(std::vector<cista::rtree<size_t>::rect>& rand_vector) {
   rand_vector.emplace_back(rand_rect);
 }
 
+// Counts how often a part of the buffer is written again.
+struct counting_target : public cista::buf<cista::byte_buf> {
+  using base = cista::buf<cista::byte_buf>;
+
+  template <typename T>
+  void write(std::size_t const pos, T const& val) {
+    ++n_writes_;
+    base::write(pos, val);
+  }
+  cista::offset_t write(void const* ptr, std::size_t const size,
+                        std::size_t const alignment = 0U) {
+    return base::write(ptr, size, alignment);
+  }
+
+  std::size_t n_writes_{0U};
+};
+
 TEST_SUITE("rtree") {
 
   TEST_CASE("sort by axis") {
@@ -945,6 +962,168 @@ TEST_SUITE("rtree") {
           return true;
         });
     CHECK(found == 100U);
+  }
+
+  // The same for the entries that are not in use in a node that is.
+  TEST_CASE("deleted entries do not reach a buffer") {
+    auto const check = [](auto const mode, auto const num) {
+      constexpr auto const MODE = decltype(mode)::value;
+      using num_t = std::decay_t<decltype(num)>;
+      using tree_t = cista::offset::rtree<std::uint64_t, 2U, num_t, 4U>;
+      using coord_t = typename tree_t::coord_t;
+      // None of the bytes of a deleted entry occurs in an entry that stays.
+      auto const secret = [] {
+        auto x = num_t{};
+        std::memset(&x, 0x4E, sizeof(x));
+        return x;
+      }();
+      auto const corner = [&](unsigned const i) {
+        return i % 2U == 0U
+                   ? coord_t{static_cast<num_t>(i), static_cast<num_t>(1)}
+                   : coord_t{static_cast<num_t>(i), secret};
+      };
+      auto const data = [](unsigned const i) {
+        return i % 2U == 0U ? std::uint64_t{i} : 0x4E4E4E4E4E4E4E4EULL;
+      };
+      auto t = tree_t{};
+      for (auto i = 0U; i != 64U; ++i) {
+        t.insert(corner(i), corner(i), data(i));
+      }
+      auto const secrets = [&] {
+        auto const b = cista::serialize<MODE>(t);
+        return std::count(b.begin(), b.end(), 0x4EU);
+      };
+      REQUIRE(secrets() != 0);
+      for (auto i = 1U; i < 64U; i += 2U) {
+        t.delete_element(corner(i), corner(i), data(i));
+      }
+      REQUIRE(t.m_.count_ == 32U);
+      CHECK(secrets() == 0);
+
+      auto buf = cista::serialize<MODE>(t);
+      auto const& l = *cista::deserialize<tree_t, MODE>(buf);
+      auto found = 0U;
+      l.search(corner(0U), coord_t{static_cast<num_t>(64), secret},
+               [&](coord_t const&, coord_t const&, std::uint64_t) {
+                 ++found;
+                 return true;
+               });
+      CHECK(found == 32U);
+    };
+    using cista::mode;
+    check(std::integral_constant<mode, mode::NONE>{}, float{});
+    check(std::integral_constant<mode, mode::NONE>{}, std::int32_t{});
+    check(std::integral_constant<mode, mode::SERIALIZE_BIG_ENDIAN>{},
+          std::int32_t{});
+    check(std::integral_constant<mode, mode::ZERO_PADDING>{}, float{});
+  }
+
+  // A node only writes what differs from the copy that the vector has made. In
+  // a file, every write is a seek, too.
+  TEST_CASE("a node is saved with few writes") {
+    using tree_t = cista::offset::rtree<std::uint64_t>;
+    auto const corner = [](unsigned const i) {
+      return tree_t::coord_t{static_cast<float>(i % 100U),
+                             static_cast<float>(i / 100U)};
+    };
+    auto t = tree_t{};
+    for (auto i = 0U; i != 10'000U; ++i) {
+      t.insert(corner(i), corner(i), std::uint64_t{i});
+    }
+    for (auto i = 0U; i < 10'000U; i += 3U) {
+      t.delete_element(corner(i), corner(i), std::uint64_t{i});
+    }
+    REQUIRE(t.nodes_.size() > 100U);
+
+    // Two for the rectangles that are not in use and two for the entries. The
+    // tree itself needs a few more.
+    auto target = counting_target{};
+    cista::serialize(target, t);
+    CHECK(target.n_writes_ <= 4U * t.nodes_.size() + 100U);
+    CHECK(target.buf_ == cista::serialize(t));
+  }
+
+  // Every byte of a saved node: the entries in use, and zeros behind them.
+  TEST_CASE("a saved node holds the entries in use and nothing else") {
+    auto const check = [](auto const mode, auto const num, auto const max_items,
+                          auto const to_data) {
+      constexpr auto const MODE = decltype(mode)::value;
+      using num_t = std::decay_t<decltype(num)>;
+      using data_t = decltype(to_data(0U));
+      using tree_t =
+          cista::offset::rtree<data_t, 2U, num_t, decltype(max_items)::value>;
+      using coord_t = typename tree_t::coord_t;
+      auto const corner = [](unsigned const i) {
+        return coord_t{static_cast<num_t>(i % 20U + 1U),
+                       static_cast<num_t>(i / 20U + 1U)};
+      };
+      auto t = tree_t{};
+      for (auto i = 0U; i != 400U; ++i) {
+        t.insert(corner(i), corner(i), to_data(i));
+      }
+      for (auto i = 0U; i != 400U; ++i) {
+        if (i % 3U != 0U || (i > 100U && i < 200U)) {
+          t.delete_element(corner(i), corner(i), to_data(i));
+        }
+      }
+      REQUIRE(t.nodes_.size() > 1U);
+
+      auto buf = cista::serialize<MODE>(t);
+      {
+        auto f = cista::file{"rtree_node.bin", "w+"};
+        cista::serialize<MODE>(f, t);
+      }
+      auto const content = cista::file{"rtree_node.bin", "r"}.content();
+      REQUIRE(content.size() == buf.size());
+      CHECK(std::memcmp(content.data(), buf.data(), buf.size()) == 0);
+
+      auto const zero = [](auto const& x) {
+        auto const* const bytes = reinterpret_cast<unsigned char const*>(&x);
+        return std::all_of(bytes, bytes + sizeof(x),
+                           [](unsigned char const b) { return b == 0U; });
+      };
+      auto const& l = *cista::deserialize<tree_t, MODE>(buf);
+      REQUIRE(l.nodes_.size() == t.nodes_.size());
+      for (auto n = typename tree_t::node_idx_t{0U}; n < t.nodes_.size(); ++n) {
+        auto const& from = t.nodes_[n];
+        auto const& to = l.nodes_[n];
+        REQUIRE(from.count_ == to.count_);
+        REQUIRE(from.kind_ == to.kind_);
+        auto const used =
+            from.kind_ == tree_t::kind::kEndFreeList ? 0U : from.n_entries();
+        auto const is_leaf = from.kind_ == tree_t::kind::kLeaf;
+        for (auto i = 0U; i != decltype(max_items)::value; ++i) {
+          if (i >= used) {
+            CHECK(zero(to.rects_[i]));
+            CHECK((is_leaf ? zero(to.data_[i]) : zero(to.children_[i])));
+          } else {
+            CHECK(from.rects_[i].min_ == to.rects_[i].min_);
+            CHECK(from.rects_[i].max_ == to.rects_[i].max_);
+            CHECK((is_leaf ? from.data_[i] == to.data_[i]
+                           : from.children_[i] == to.children_[i]));
+          }
+        }
+      }
+    };
+    auto const all_modes = [&](auto const num, auto const max_items,
+                               auto const to_data) {
+      using cista::mode;
+      check(std::integral_constant<mode, mode::NONE>{}, num, max_items,
+            to_data);
+      check(std::integral_constant<mode, mode::ZERO_PADDING>{}, num, max_items,
+            to_data);
+      check(std::integral_constant<mode, mode::SERIALIZE_BIG_ENDIAN>{}, num,
+            max_items, to_data);
+    };
+    using id = cista::strong<std::uint16_t, struct id_>;
+    all_modes(float{}, std::integral_constant<std::uint32_t, 64U>{},
+              [](unsigned const i) { return std::uint64_t{i}; });
+    all_modes(std::int32_t{}, std::integral_constant<std::uint32_t, 7U>{},
+              [](unsigned const i) { return static_cast<std::uint8_t>(i); });
+    all_modes(double{}, std::integral_constant<std::uint32_t, 33U>{},
+              [](unsigned const i) { return id{i}; });
+    all_modes(std::int16_t{}, std::integral_constant<std::uint32_t, 5U>{},
+              [](unsigned const i) { return i % 2U == 0U; });
   }
 
   // Loading checks the structure of a tree: whatever insert and delete leave

@@ -241,6 +241,31 @@ void zero_gap_at(Ctx& c, offset_t const pos, std::size_t const size,
   }
 }
 
+// write_zeros for longer ranges whose size is only known at run time: at most
+// two writes for less than 2 * Block bytes, instead of one per 8 bytes. In a
+// file, every write is a seek, too. The last block may overlap the one before.
+template <std::size_t Block, typename Ctx>
+void write_zero_blocks(Ctx& c, offset_t const pos, std::size_t const n) {
+  if constexpr (Block <= sizeof(std::uint64_t)) {
+    write_zeros(c, pos, n);
+  } else {
+    if (n < Block) {
+      write_zero_blocks<Block / 2U>(c, pos, n);
+    } else if (c.protected_ != nullptr) {
+      write_zeros(c, pos, n);
+    } else {
+      constexpr auto const zeros = std::array<std::uint8_t, Block>{};
+      auto i = std::size_t{0U};
+      for (; n - i >= Block; i += Block) {
+        c.write(pos + static_cast<offset_t>(i), zeros);
+      }
+      if (i != n) {
+        c.write(pos + static_cast<offset_t>(n - Block), zeros);
+      }
+    }
+  }
+}
+
 template <typename Ctx, std::size_t N, std::size_t... I>
 void zero_few_gaps(Ctx& c, offset_t const pos, std::size_t const size,
                    std::array<byte_range, N> const& ranges,
@@ -629,6 +654,23 @@ void serialize_elements(Ctx& c, T const* el, std::size_t const size,
   } else {
     CISTA_UNUSED_PARAM(c)
     CISTA_UNUSED_PARAM(el)
+    CISTA_UNUSED_PARAM(size)
+    CISTA_UNUSED_PARAM(pos)
+  }
+}
+
+// Serializes elements that do not exist as T{}, where zeros have been written.
+template <typename T, typename Ctx>
+void serialize_empty_elements(Ctx& c, std::size_t const size,
+                              offset_t const pos) {
+  if constexpr (!ser_verbatim_v<Ctx, T>) {
+    auto const empty = T{};
+    for (auto i = std::size_t{0U}; i != size; ++i) {
+      serialize(c, &empty,
+                pos + static_cast<offset_t>(i * serialized_size<T>()));
+    }
+  } else {
+    CISTA_UNUSED_PARAM(c)
     CISTA_UNUSED_PARAM(size)
     CISTA_UNUSED_PARAM(pos)
   }

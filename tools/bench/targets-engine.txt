@@ -1,7 +1,8 @@
 # Absolute instruction targets for the reflection engine. They encode the
 # shape of the result, not the exact numbers, so they hold on any x86-64 machine:
 #   - loading a vector of plain structs is a bounds check, not a loop;
-#   - WITH_VERSION costs an 8-byte write, not a type hash computation.
+#   - WITH_VERSION costs an 8-byte write, not a type hash computation;
+#   - an rtree node is saved with a few block writes, not one per entry.
 # workload operation max_instructions
 pods load 5000
 msg-version save 2500
@@ -9,3 +10,4 @@ msg-version load 2500
 msg-version-integrity save 4000
 msg-version-integrity load 4000
 indexed-pods load 5000
+rtree-file save 10000000

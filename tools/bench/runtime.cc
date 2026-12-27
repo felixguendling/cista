@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -34,6 +35,7 @@
 #include <malloc.h>
 #endif
 
+#include "cista/containers/rtree.h"
 #include "cista/serialization.h"
 
 namespace bench {
@@ -181,12 +183,46 @@ struct graph {
 using hmap = data::hash_map<std::uint64_t, inner>;
 using hsmap = data::hash_map<data::string, std::uint64_t>;
 
+using tree = data::rtree<std::uint64_t>;
+
+// Older versions of Cista save what a deleted or moved entry has left behind.
+// Without it, every version writes the same bytes.
+void clear_unused_entries(tree& t) {
+  auto used = std::vector<std::uint32_t>(t.nodes_.size(), 0U);
+  auto todo = std::vector<tree::node_idx_t>{t.m_.root_};
+  while (!todo.empty()) {
+    auto const idx = todo.back();
+    todo.pop_back();
+    auto const& n = t.get_node(idx);
+    used[cista::to_idx(idx)] = n.count_;
+    if (n.kind_ == tree::kind::kBranch) {
+      for (auto i = 0U; i != n.count_; ++i) {
+        todo.push_back(n.children_[i]);
+      }
+    }
+  }
+  auto idx = std::size_t{0U};
+  for (auto& n : t.nodes_) {
+    for (auto i = std::size_t{used[idx]}; i != n.rects_.size(); ++i) {
+      n.rects_[i] = tree::rect{};
+      if (n.kind_ == tree::kind::kLeaf) {
+        n.data_[i] = 0U;
+      } else {
+        n.children_[i] = tree::node_idx_t{0U};
+      }
+    }
+    ++idx;
+  }
+}
+
 struct workload {
   std::string name_;
   std::function<void()> build_;  // build input data (not measured)
   std::function<std::vector<std::uint8_t>()> save_;
   std::function<void(std::vector<std::uint8_t>&)> load_;
   bool small_;  // per-call cost: repeat many times
+  // If save_ does not return the bytes: gets them (not measured).
+  std::function<std::vector<std::uint8_t>()> read_back_{};
 };
 
 template <typename T, cista::mode Mode>
@@ -208,7 +244,32 @@ workload make_workload(std::string name, std::function<void(T&)> init,
                     auto const* const p = cista::deserialize<T, Mode>(b);
                     do_not_optimize(p);
                   },
-                  small};
+                  small,
+                  {}};
+}
+
+// Saves to a file. Loading is not measured: it does not depend on the target.
+template <typename T, cista::mode Mode>
+workload make_file_workload(std::string name, std::function<void(T&)> init) {
+  constexpr auto const path = "cista-bench-runtime.bin";
+  auto value = std::make_shared<T>();
+  return workload{std::move(name),
+                  [value, init]() {
+                    *value = T{};
+                    init(*value);
+                  },
+                  [value]() {
+                    auto f = cista::file{path, "w+"};
+                    cista::serialize<Mode>(f, *value);
+                    return std::vector<std::uint8_t>{};
+                  },
+                  {},
+                  false,
+                  []() {
+                    auto const b = cista::file{path, "r"}.content();
+                    std::remove(path);
+                    return std::vector<std::uint8_t>(b.begin(), b.end());
+                  }};
 }
 
 std::vector<workload> workloads(std::size_t const scale) {
@@ -366,6 +427,29 @@ std::vector<workload> workloads(std::size_t const scale) {
   w.push_back(make_workload<data::vector<data::u16string>, mode::NONE>(
       "wide-strings", wide, false));
 
+  // A third of the entries is deleted again.
+  auto const entries = [scale](std::uint32_t const full_size) {
+    return [scale, full_size](tree& t) {
+      auto const n = static_cast<std::uint32_t>(full_size * scale / 10U);
+      auto const corner = [](std::uint32_t const i) {
+        auto const x = i * 2654435761U;
+        return tree::coord_t{static_cast<float>(x >> 20U),
+                             static_cast<float>((x >> 8U) & 0xFFFU)};
+      };
+      for (auto i = 0U; i != n; ++i) {
+        t.insert(corner(i), corner(i), std::uint64_t{i});
+      }
+      for (auto i = 0U; i < n; i += 3U) {
+        t.delete_element(corner(i), corner(i), std::uint64_t{i});
+      }
+      clear_unused_entries(t);
+    };
+  };
+  w.push_back(
+      make_workload<tree, mode::NONE>("rtree", entries(500'000U), false));
+  w.push_back(
+      make_file_workload<tree, mode::NONE>("rtree-file", entries(50'000U)));
+
   return w;
 }
 
@@ -439,6 +523,17 @@ int main(int argc, char** argv) {
       save_instr = instr < 0 ? -1 : instr / static_cast<long long>(reps);
     }
 
+    if (w.read_back_) {
+      out = w.read_back_();
+    }
+    std::printf("%s save %.1f %lld %zu %016llx\n", w.name_.c_str(), best_save,
+                save_instr, out.size(),
+                static_cast<unsigned long long>(bench::fnv(out)));
+    std::fflush(stdout);
+    if (!w.load_) {
+      continue;
+    }
+
     // Load: every run deserializes a fresh copy (loading converts in place).
     auto best_load = std::numeric_limits<double>::max();
     auto load_instr = -1LL;
@@ -470,9 +565,6 @@ int main(int argc, char** argv) {
           instr_sum < 0 ? -1 : instr_sum / static_cast<long long>(reps);
     }
 
-    std::printf("%s save %.1f %lld %zu %016llx\n", w.name_.c_str(), best_save,
-                save_instr, out.size(),
-                static_cast<unsigned long long>(bench::fnv(out)));
     std::printf("%s load %.1f %lld %zu %016llx\n", w.name_.c_str(), best_load,
                 load_instr, out.size(),
                 static_cast<unsigned long long>(bench::fnv(out)));

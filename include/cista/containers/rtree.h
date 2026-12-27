@@ -27,8 +27,14 @@ detail::generic_tag<T> serialize(Ctx& c, T const* origin, offset_t const pos);
 namespace detail {
 
 // Defined in cista/serialization.h.
-template <typename Ctx>
-void write_zeros(Ctx& c, offset_t pos, std::size_t n);
+template <std::size_t Block, typename Ctx>
+void write_zero_blocks(Ctx& c, offset_t pos, std::size_t n);
+
+template <typename Ctx, typename T>
+void serialize_elements(Ctx& c, T const* el, std::size_t size, offset_t pos);
+
+template <typename T, typename Ctx>
+void serialize_empty_elements(Ctx& c, std::size_t size, offset_t pos);
 
 template <typename Ctx, std::size_t N>
 void zero_gaps(Ctx& c, offset_t pos, std::size_t size,
@@ -244,37 +250,58 @@ struct basic_rtree {
       return temp_rect;
     }
 
+    // The vector has copied all nodes as they are. What is written here are the
+    // differences, in as few writes as possible.
     template <typename Ctx>
     friend void serialize(Ctx& c, node const* origin,
                           cista::offset_t const pos) {
       using Type = std::decay_t<decltype(*origin)>;
-      c.write(pos + cista_member_offset(Type, count_),
-              convert_endian<Ctx::MODE>(origin->count_));
-      c.write(pos + cista_member_offset(Type, kind_),
-              convert_endian<Ctx::MODE>(origin->kind_));
-      c.write(pos + cista_member_offset(Type, rects_), origin->rects_);
-      if constexpr (endian_conversion_necessary<Ctx::MODE>()) {
-        // The leaves convert their entries below.
-        serialize(c, &origin->rects_, pos + cista_member_offset(Type, rects_));
-        if (origin->kind_ != kind::kLeaf) {
-          for (auto i = 0U; i != origin->n_entries(); ++i) {
-            serialize(c, &origin->children_[i],
-                      pos + cista_member_offset(Type, children_) +
-                          static_cast<offset_t>(i * sizeof(node_idx_t)));
-          }
+      constexpr auto const converts = endian_conversion_necessary<Ctx::MODE>();
+      auto const is_leaf = origin->kind_ == kind::kLeaf;
+      auto const rects = pos + cista_member_offset(Type, rects_);
+      auto const entries = pos + cista_member_offset(Type, children_);
+
+      // Only the first count_ entries of a node carry data. The others can
+      // still hold what has been deleted: they are written like those of a new
+      // node. (A node of the free list keeps the link to the next one in
+      // count_. Apart from the last one it cannot be told from a node in use,
+      // but add_to_free_list has cleared its entries.)
+      auto const used = static_cast<std::size_t>(
+          origin->kind_ == kind::kEndFreeList ? 0U : origin->n_entries());
+
+      if constexpr (converts) {
+        c.write(pos + cista_member_offset(Type, count_),
+                convert_endian<Ctx::MODE>(origin->count_));
+        detail::serialize_elements(c, origin->rects_.data(), used, rects);
+        if (!is_leaf) {
+          detail::serialize_elements(c, origin->children_.data(), used,
+                                     entries);
         }
       }
+
+      detail::write_zero_blocks<512U>(
+          c, rects + static_cast<offset_t>(used * sizeof(rect)),
+          (MaxItems - used) * sizeof(rect));
+
+      // The entries are the last member. With ZERO_PADDING, everything behind
+      // those in use is 0, up to the end of the node.
+      auto const used_bytes =
+          used * (is_leaf ? sizeof(DataType) : sizeof(node_idx_t));
+      auto const all_bytes =
+          is_mode_enabled(Ctx::MODE, mode::ZERO_PADDING)
+              ? sizeof(Type) - static_cast<std::size_t>(
+                                   cista_member_offset(Type, children_))
+              : (is_leaf ? sizeof(data_vector_t) : sizeof(node_vector_t));
+      detail::write_zero_blocks<512U>(
+          c, entries + static_cast<offset_t>(used_bytes),
+          all_bytes - used_bytes);
+
       if constexpr (is_mode_enabled(Ctx::MODE, mode::ZERO_PADDING)) {
-        // Only the first count_ entries of a node carry data. The padding and
-        // the other entries are written as 0, like the unused slots of a hash
-        // map. (A node of the free list keeps the link to the next one in
-        // count_. Apart from the last one it cannot be told from a node in
-        // use, but add_to_free_list has cleared its entries.)
         constexpr auto const range = [](offset_t const off,
                                         std::size_t const size) {
           return detail::byte_range{static_cast<std::size_t>(off), size};
         };
-        auto const entries = cista_member_offset(Type, children_);
+        auto const first = cista_member_offset(Type, children_);
         detail::zero_gaps(
             c, pos, sizeof(Type),
             std::array{
@@ -283,43 +310,23 @@ struct basic_rtree {
                 range(cista_member_offset(Type, kind_), sizeof(origin->kind_)),
                 range(cista_member_offset(Type, rects_),
                       sizeof(origin->rects_)),
-                range(entries,
-                      sizeof(Type) - static_cast<std::size_t>(entries))});
+                range(first, sizeof(Type) - static_cast<std::size_t>(first))});
+      }
 
-        auto const used = static_cast<std::size_t>(
-            origin->kind_ == kind::kEndFreeList ? 0U : origin->n_entries());
-        detail::write_zeros(c,
-                            pos + cista_member_offset(Type, rects_) +
-                                static_cast<offset_t>(used * sizeof(rect)),
-                            (MaxItems - used) * sizeof(rect));
-        // The entries are the last member: up to the end of the node.
-        auto const used_bytes =
-            used * (origin->kind_ == kind::kLeaf ? sizeof(DataType)
-                                                 : sizeof(node_idx_t));
-        detail::write_zeros(
-            c, pos + entries + static_cast<offset_t>(used_bytes),
-            sizeof(Type) - static_cast<std::size_t>(entries) - used_bytes);
-        if (origin->kind_ == kind::kLeaf) {
-          for (auto i = std::size_t{0U}; i != used; ++i) {
-            serialize(
-                c, &origin->data_[i],
-                pos + entries + static_cast<offset_t>(i * sizeof(DataType)));
+      constexpr auto const is_verbatim_integer =
+          std::is_integral_v<DataType> && !std::is_same_v<DataType, bool> &&
+          (sizeof(DataType) == 1U || !converts);
+      if constexpr (!is_verbatim_integer) {
+        if (is_leaf) {
+          detail::serialize_elements(c, origin->data_.data(), used, entries);
+          if constexpr (is_mode_disabled(Ctx::MODE, mode::ZERO_PADDING)) {
+            // Loading only visits the entries in use. The others are written
+            // like empty ones, not as they are: in a loaded tree, a pointer in
+            // one of them is still an offset.
+            detail::serialize_empty_elements<DataType>(
+                c, MaxItems - used,
+                entries + static_cast<offset_t>(used_bytes));
           }
-        }
-      } else if (origin->kind_ == kind::kLeaf) {
-        // Loading only visits the entries in use. The others are written like
-        // empty ones, not as they are: in a loaded tree, a pointer in one of
-        // them is still an offset.
-        auto const n = origin->n_entries();
-        auto const empty = DataType{};
-        detail::write_zeros(c,
-                            pos + cista_member_offset(Type, data_) +
-                                static_cast<offset_t>(n * sizeof(DataType)),
-                            (MaxItems - n) * sizeof(DataType));
-        for (auto i = 0U; i != MaxItems; ++i) {
-          serialize(c, i < n ? &origin->data_[i] : &empty,
-                    pos + cista_member_offset(Type, data_) +
-                        static_cast<offset_t>(i * sizeof(DataType)));
         }
       }
     }
