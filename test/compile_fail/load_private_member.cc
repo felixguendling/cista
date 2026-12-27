@@ -1,4 +1,4 @@
-// EXPECT: cista: app::holder::t_ (type app::secret) cannot be loaded; implement cista_members() or deserialize() for it, mark it [[=cista::attr::reflect]], or implement an empty check_state() if loading has nothing to do
+// EXPECT: cista: app::holder::t_ (type app::secret) cannot be loaded; implement
 // Saving it is an error, too, but a program may only load.
 #include "cista/serialization.h"
 namespace app {

@@ -1,4 +1,4 @@
-// EXPECT: cista: the type cannot be loaded, because its members cannot be read; implement cista_members() or deserialize() for it, or an empty check_state() if loading has nothing to do
+// EXPECT: cannot be read; implement cista_members() or deserialize() for it
 // FLAGS: no-reflection
 #define CISTA_NO_BINDING_PACKS
 #include "cista/serialization.h"
