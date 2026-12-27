@@ -4,20 +4,20 @@ inputs:
   version:
     description: 'LLVM version'
     required: false
-    default: 22
+    default: 23
   packages:
     description: 'Packages to install'
     required: false
     default: >
-      clang-22
-      clang-tools-22
-      clang-format-22
-      clang-tidy-22
-      libc++-22-dev
-      libc++abi-22-dev
-      libclang-common-22-dev
-      libclang-rt-22-dev
-      libunwind-22-dev
+      clang-23
+      clang-tools-23
+      clang-format-23
+      clang-tidy-23
+      libc++-23-dev
+      libc++abi-23-dev
+      libclang-common-23-dev
+      libclang-rt-23-dev
+      libunwind-23-dev
 runs:
   using: "composite"
   steps:
