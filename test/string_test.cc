@@ -7,7 +7,9 @@
 #include "cista.h"
 #else
 #include "cista/containers/string.h"
+#include "cista/containers/vector.h"
 #include "cista/hash.h"
+#include "cista/serialization.h"
 #endif
 
 using cista::raw::string;
@@ -453,4 +455,23 @@ TEST_CASE("u32string ends_with") {
   CHECK(s[3].ends_with(U"EF\U0001F4BB"));
   CHECK(s[3].ends_with(U'\U0001F4BB'));
   CHECK(!s[3].ends_with(U'A'));
+}
+
+TEST_CASE("erase heap string until empty then serialize") {
+  namespace data = cista::offset;
+  constexpr auto const MODE =
+      cista::mode::WITH_INTEGRITY | cista::mode::DEEP_CHECK;
+
+  auto v = data::vector<data::string>{};
+  v.emplace_back(LONG_STR);
+  v.emplace_back(LONG_STR);
+  v[1].erase(0U, v[1].size());
+  REQUIRE(!v[1].is_short());
+  REQUIRE(v[1].empty());
+
+  auto const buf = cista::serialize<MODE>(v);
+  auto const* copy = cista::deserialize<data::vector<data::string>, MODE>(buf);
+  REQUIRE(copy->size() == 2U);
+  CHECK((*copy)[0] == LONG_STR);
+  CHECK((*copy)[1].empty());
 }

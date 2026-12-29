@@ -236,7 +236,7 @@ void serialize(Ctx& c, generic_string<Ptr> const* origin, offset_t const pos) {
   }
 
   auto const start =
-      (origin->h_.ptr_ == nullptr)
+      (origin->h_.ptr_ == nullptr || origin->empty())
           ? NULLPTR_OFFSET
           : c.write(origin->data(),
                     origin->size() * sizeof(typename Type::CharT));
