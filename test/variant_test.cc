@@ -261,6 +261,37 @@ TEST_CASE("variant get_if") {
   CHECK(*str == "hello test test test test");
 }
 
+TEST_CASE("variant assign lvalue to same alternative") {
+  using variant = cista::variant<int, data::string>;
+
+  auto v = variant{1};
+  auto i = 2;
+  v = i;
+  CHECK(cista::get<int>(v) == 2);
+
+  auto const ci = 3;
+  v = ci;
+  CHECK(cista::get<int>(v) == 3);
+
+  auto a = variant{data::string{"a long string on the heap"}};
+  auto const b = variant{data::string{"another long string on the heap"}};
+  a = b;
+  CHECK(a == b);
+  CHECK(cista::get<data::string>(b) == "another long string on the heap");
+
+  auto s = data::string{"yet another long string on the heap"};
+  a = s;
+  CHECK(cista::get<data::string>(a) == s);
+  CHECK(s == "yet another long string on the heap");
+
+  a = std::move(s);
+  CHECK(cista::get<data::string>(a) == "yet another long string on the heap");
+
+  auto const& self = a;
+  a = self;
+  CHECK(cista::get<data::string>(a) == "yet another long string on the heap");
+}
+
 TEST_CASE("std visit") {
   std::visit(
       [](auto&& x) {
