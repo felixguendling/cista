@@ -3,6 +3,7 @@
 #include <cassert>
 #include <cinttypes>
 #include <cstring>
+#include <functional>
 
 #include <ostream>
 #include <string>
@@ -84,21 +85,22 @@ struct generic_cstring {
 
   void set_owning(char const* str, msize_t const len) {
     assert(str != nullptr || len == 0U);
-    // Copy before releasing the memory: str may point into this string.
-    if (len <= short_length_limit) {
-      auto s = stack{};
-      if (len != 0U) {
-        std::memcpy(s.s_, str, len);
-      }
-      s.remaining_ = static_cast<int8_t>(short_length_limit - len);
-      reset();
-      s_ = s;
+    if (std::less<char const*>{}(str, data() + size()) &&
+        std::less<char const*>{}(data(), str + len)) {
+      move_from(generic_cstring{std::string_view{str, len}, owning});
+      return;
+    }
+    reset();
+    if (len == 0U) {
+      return;
+    }
+    s_.remaining_ = static_cast<int8_t>(
+        std::max(static_cast<int32_t>(short_length_limit - len), -1));
+    if (is_short()) {
+      std::memcpy(s_.s_, str, len);
     } else {
-      auto h = heap(len, owning);
-      std::memcpy(const_cast<char*>(static_cast<char const*>(h.ptr_)), str,
-                  len);
-      reset();
-      h_ = h;
+      h_ = heap(len, owning);
+      std::memcpy(data(), str, len);
     }
   }
 
