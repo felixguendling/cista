@@ -12,7 +12,10 @@ template <typename T>
 struct optional {
   optional() = default;
 
-  template <typename... Ts>
+  template <typename... Ts,
+            typename = std::enable_if_t<
+                !(sizeof...(Ts) == 1U &&
+                  (std::is_base_of_v<optional, std::decay_t<Ts>> && ...))>>
   optional(Ts&&... t) noexcept(std::is_nothrow_constructible_v<T, Ts...>) {
     new (&storage_[0]) T{std::forward<Ts>(t)...};
     valid_ = true;
