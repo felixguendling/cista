@@ -1,6 +1,9 @@
 #define DOCTEST_CONFIG_NO_EXCEPTIONS
 #include "doctest.h"
 
+#include <memory>
+#include <utility>
+
 #ifdef SINGLE_HEADER
 #include "cista.h"
 #else
@@ -190,6 +193,43 @@ TEST_CASE("hash_map self-assignment") {
   CHECK(s["map"] == 2);
   CHECK(s["self"] == 3);
   CHECK(s["assignment"] == 128);
+}
+
+TEST_CASE("hash_map move assignment destroys the previous entries") {
+  auto const previous = std::make_shared<int>(1);
+  auto a = cista::raw::hash_map<int, std::shared_ptr<int>>{};
+  a.emplace(1, previous);
+  CHECK(previous.use_count() == 2);
+
+  auto b = cista::raw::hash_map<int, std::shared_ptr<int>>{};
+  b.emplace(2, std::make_shared<int>(2));
+
+  a = std::move(b);
+  CHECK(previous.use_count() == 1);
+  CHECK(a.size() == 1U);
+  CHECK(*a.at(2) == 2);
+  CHECK(b.empty());
+
+  a = cista::raw::hash_map<int, std::shared_ptr<int>>{};
+  CHECK(a.empty());
+}
+
+namespace {
+struct nested {
+  using map = cista::raw::hash_map<int, nested>;
+  std::unique_ptr<map> children_;
+};
+}  // namespace
+
+TEST_CASE("hash_map move assignment from a map owned by an entry") {
+  auto inner = nested::map{};
+  inner.emplace(2, nested{});
+  auto root = nested::map{};
+  root.emplace(1, nested{std::make_unique<nested::map>(std::move(inner))});
+
+  root = std::move(*root.at(1).children_);
+  CHECK(root.size() == 1U);
+  CHECK(root.find(2) != root.end());
 }
 
 #ifndef _MSC_VER  // MSVC compiler bug :/

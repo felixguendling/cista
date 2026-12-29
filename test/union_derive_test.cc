@@ -1,5 +1,6 @@
 #include "doctest.h"
 
+#include <new>
 #include <sstream>
 
 #ifdef SINGLE_HEADER
@@ -113,6 +114,7 @@ TEST_CASE("complex union") {
   cista::byte_buf buf;
   {
     union_type obj;
+    new (&obj.a_) union_type::a{};
     obj.type_ = union_type::type_t::MAP;
     obj.a_.map_ = {{1, 2}, {3, 4}};
     buf = cista::serialize(obj);
