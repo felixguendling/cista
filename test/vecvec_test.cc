@@ -279,6 +279,60 @@ TEST_CASE("paged_vecvec vector") {
   CHECK_EQ("worldx", d[key{1}].view());
   CHECK_EQ("testx", d[key{2}].view());
 }
+TEST_CASE("vecvec resize to fewer buckets removes their data") {
+  auto v = cista::raw::vecvec<unsigned, int>{};
+  v.emplace_back({1, 2});
+  v.emplace_back({3, 4});
+
+  v.resize(1U);
+  CHECK(v.size() == 1U);
+  CHECK(v.data_.size() == 2U);
+
+  v.emplace_back({5});
+  REQUIRE(v.size() == 2U);
+  CHECK(v[0U] == cista::raw::make_vecvec<unsigned>(
+                     std::vector<std::vector<int>>{{1, 2}})[0U]);
+  REQUIRE(v[1U].size() == 1U);
+  CHECK(*v[1U].begin() == 5);
+
+  v.resize(4U);
+  CHECK(v.size() == 4U);
+  CHECK(v[1U].size() == 1U);
+  CHECK(v[2U].empty());
+  CHECK(v[3U].empty());
+
+  v.resize(0U);
+  CHECK(v.size() == 0U);
+  CHECK(v.data_.empty());
+}
+
+TEST_CASE("vecvec resize without default constructor") {
+  struct value {
+    explicit value(int const x) : x_{x} {}
+    int x_;
+  };
+  auto v = cista::raw::vecvec<unsigned, value>{};
+  v.emplace_back({value{1}, value{2}});
+  v.emplace_back({value{3}});
+  v.resize(1U);
+  v.resize(2U);
+  CHECK(v.data_.size() == 2U);
+  CHECK(v[0U].size() == 2U);
+  CHECK(v[1U].empty());
+}
+
+TEST_CASE("vecvec at checks the number of buckets") {
+  auto v = cista::raw::vecvec<unsigned, int>{};
+  CHECK_THROWS(v.at(0U));
+
+  v.emplace_back({1, 2});
+  auto const& c = v;
+  CHECK(v.at(0U).size() == 2U);
+  CHECK(c.at(0U).size() == 2U);
+  CHECK_THROWS(v.at(1U));
+  CHECK_THROWS(c.at(1U));
+}
+
 TEST_CASE("make_vecvec") {
   using key = cista::strong<unsigned, struct x_>;
   using expected_t = std::vector<std::vector<int>>;

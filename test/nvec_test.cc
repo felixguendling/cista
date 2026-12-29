@@ -1,4 +1,5 @@
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <set>
 #include <type_traits>
@@ -107,6 +108,20 @@ TEST_CASE("nvec test") {
   CHECK_EQ(2U, v[2U][0U].size());
   CHECK_EQ(3U, v[2U][1U].size());
   CHECK_EQ(1U, v[2U][2U].size());
+}
+
+TEST_CASE("nvec at checks the number of outer buckets") {
+  auto v = cista::raw::nvec<unsigned, unsigned, 2U>{};
+  CHECK_THROWS(v.at(0U, 0U));
+
+  v.emplace_back(std::vector<std::vector<unsigned>>{{1U, 2U}, {3U}});
+  auto const& c = v;
+  CHECK(v.at(0U, 1U).size() == 1U);
+  CHECK(c.at(0U, 1U).size() == 1U);
+  for (auto const i : {1U, std::numeric_limits<unsigned>::max()}) {
+    CHECK_THROWS(v.at(i, 0U));
+    CHECK_THROWS(c.at(i, 0U));
+  }
 }
 
 TEST_CASE("nvec iterator traits") {

@@ -354,14 +354,12 @@ struct basic_vecvec {
   }
 
   CISTA_GPU_COMPAT const_bucket at(Key const i) const {
-    verify(to_idx(i) < bucket_starts_.size(),
-           "basic_vecvec::at: index out of range");
+    verify(to_idx(i) < size(), "basic_vecvec::at: index out of range");
     return {this, to_idx(i)};
   }
 
   CISTA_GPU_COMPAT bucket at(Key const i) {
-    verify(to_idx(i) < bucket_starts_.size(),
-           "basic_vecvec::at: index out of range");
+    verify(to_idx(i) < size(), "basic_vecvec::at: index out of range");
     return {this, to_idx(i)};
   }
 
@@ -428,6 +426,13 @@ struct basic_vecvec {
         static_cast<typename IndexVec::size_type>(new_size + 1U));
     for (auto i = old_size; i < new_size + 1U; ++i) {
       bucket_starts_[i] = data_.size();
+    }
+    auto const data_size = static_cast<typename DataVec::size_type>(
+        to_idx(*(std::end(bucket_starts_) - 1)));
+    if constexpr (std::is_default_constructible_v<data_value_type>) {
+      data_.resize(data_size);
+    } else {
+      data_.erase(std::begin(data_) + data_size, std::end(data_));
     }
   }
 
