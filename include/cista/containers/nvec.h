@@ -582,7 +582,7 @@ struct basic_nvec {
   bucket_t at(Key const first, Indices... rest) {
     constexpr auto const I = sizeof...(Indices);
     static_assert(I == N - 1);
-    verify(to_idx(first) < index_[I].size(), "nvec::at: index out of range");
+    verify(to_idx(first) < size(), "nvec::at: index out of range");
     return get_bucket(index_[I][to_idx(first)], rest...);
   }
 
@@ -590,7 +590,7 @@ struct basic_nvec {
   const_bucket_t at(Key const first, Indices... rest) const {
     constexpr auto const I = sizeof...(Indices);
     static_assert(I == N - 1);
-    verify(to_idx(first) < index_[I].size(), "nvec::at: index out of range");
+    verify(to_idx(first) < size(), "nvec::at: index out of range");
     return get_bucket(index_[I][to_idx(first)], rest...);
   }
 
