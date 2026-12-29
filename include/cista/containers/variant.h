@@ -109,8 +109,9 @@ struct variant {
   variant& operator=(Arg&& arg) {
     if (index_of_type<Arg, T...>() == idx_) {
       apply([&](auto&& el) {
-        if constexpr (std::is_same_v<std::decay_t<decltype(el)>, Arg>) {
-          el = std::move(arg);
+        if constexpr (std::is_same_v<std::decay_t<decltype(el)>,
+                                     std::decay_t<Arg>>) {
+          el = std::forward<Arg>(arg);
         }
       });
       return *this;
