@@ -285,7 +285,7 @@ struct hash_storage {
       return *this;
     }
     // Take over first: other may be owned by an entry that clear() destroys.
-    auto tmp = hash_storage{std::move(other)};
+    auto tmp = hash_storage(std::move(other));
     clear();
     entries_ = tmp.entries_;
     ctrl_ = tmp.ctrl_;

@@ -2,6 +2,7 @@
 #include "doctest.h"
 
 #include <memory>
+#include <type_traits>
 #include <utility>
 
 #ifdef SINGLE_HEADER
@@ -230,6 +231,54 @@ TEST_CASE("hash_map move assignment from a map owned by an entry") {
   root = std::move(*root.at(1).children_);
   CHECK(root.size() == 1U);
   CHECK(root.find(2) != root.end());
+}
+
+// Key type that can be constructed from everything (like std::any), also from
+// the hash_set itself.
+struct any_key {
+  struct hash {
+    std::size_t operator()(any_key const& k) const {
+      return static_cast<std::size_t>(k.value_);
+    }
+  };
+
+  struct equal {
+    bool operator()(any_key const& a, any_key const& b) const {
+      return a.value_ == b.value_;
+    }
+  };
+
+  any_key(int const value) : value_{value} {}
+
+  template <typename T, typename = std::enable_if_t<
+                            !std::is_same_v<std::decay_t<T>, any_key>>>
+  any_key(T const&) : value_{-1} {}
+
+  int value_;
+};
+
+TEST_CASE("hash_set move assignment with a key constructible from the set") {
+  // The set {1, 2, 3} is moved. With hash_storage{std::move(other)}, the
+  // initializer_list constructor would be selected: the result would be a set
+  // with one entry (-1, constructed from the set) and b would keep its entries.
+  using set = cista::raw::hash_set<any_key, any_key::hash, any_key::equal>;
+  auto a = set{};
+  auto b = set{};
+  b.emplace(1);
+  b.emplace(2);
+  b.emplace(3);
+
+  a = std::move(b);
+
+  // All entries were moved to a, no entry was constructed from the set.
+  CHECK(a.size() == 3U);
+  CHECK(a.find(any_key{1}) != a.end());
+  CHECK(a.find(any_key{2}) != a.end());
+  CHECK(a.find(any_key{3}) != a.end());
+  CHECK(a.find(any_key{-1}) == a.end());
+
+  // The source is empty afterwards.
+  CHECK(b.empty());
 }
 
 #ifndef _MSC_VER  // MSVC compiler bug :/
