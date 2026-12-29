@@ -284,13 +284,16 @@ struct hash_storage {
     if (&other == this) {
       return *this;
     }
-    entries_ = other.entries_;
-    ctrl_ = other.ctrl_;
-    size_ = other.size_;
-    capacity_ = other.capacity_;
-    growth_left_ = other.growth_left_;
-    self_allocated_ = other.self_allocated_;
-    other.reset();
+    // Take over first: other may be owned by an entry that clear() destroys.
+    auto tmp = hash_storage{std::move(other)};
+    clear();
+    entries_ = tmp.entries_;
+    ctrl_ = tmp.ctrl_;
+    size_ = tmp.size_;
+    capacity_ = tmp.capacity_;
+    growth_left_ = tmp.growth_left_;
+    self_allocated_ = tmp.self_allocated_;
+    tmp.reset();
     return *this;
   }
 
