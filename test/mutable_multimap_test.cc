@@ -385,3 +385,41 @@ TEST_CASE("mutable_fws_multimap_test, get_order_loop") {
     CHECK(get_order_loop(1ULL << i) == i);
   }
 }
+
+TEST_CASE("mutable_fws_multimap_test, decrement iterator") {
+  auto mm = mutable_fws_multimap<unsigned, int>{};
+  mm[0U].push_back(1);
+  mm[1U].push_back(2);
+  mm[2U].push_back(3);
+
+  auto it = mm.end();
+  --it;
+  CHECK((*it).index() == 2U);
+  CHECK((*it--).index() == 2U);
+  CHECK((*it).index() == 1U);
+  --it;
+  CHECK(it == mm.begin());
+
+  auto const& c = mm;
+  auto c_it = c.end();
+  --c_it;
+  CHECK((*c_it).index() == 2U);
+}
+
+TEST_CASE("mutable_fws_multimap_test, erase key updates element count") {
+  auto mm = mutable_fws_multimap<unsigned, int>{};
+  mm[0U].push_back(1);
+  mm[1U].push_back(2);
+  mm[1U].push_back(3);
+  CHECK(mm.element_count() == 3U);
+
+  mm.erase(1U);
+  CHECK(mm.element_count() == 1U);
+  CHECK(mm[1U].empty());
+
+  mm.erase(1U);
+  CHECK(mm.element_count() == 1U);
+
+  mm[1U].push_back(4);
+  CHECK(mm.element_count() == 2U);
+}

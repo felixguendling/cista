@@ -5,6 +5,7 @@
 #include <memory>
 #include <set>
 #include <sstream>
+#include <stdexcept>
 #include <vector>
 
 #include "doctest.h"
@@ -190,6 +191,143 @@ TEST_CASE("range insert input_iterator nothing") {
   v.insert(begin(v) + 1, input_iterator{0}, input_iterator{0});
 
   CHECK(v == make_move_only_int_vector({1, 2, 3}));
+}
+
+TEST_CASE("add an element of the vector itself on growth") {
+  using cista::offset::string;
+  using cista::offset::vector;
+
+  static constexpr auto const STR = "a string that is stored on the heap";
+
+  auto const make = []() {
+    auto v = vector<string>{};
+    v.emplace_back(STR);
+    v.emplace_back("b");
+    REQUIRE(v.size() == v.allocated_size_);
+    return v;
+  };
+
+  SUBCASE("push_back") {
+    auto v = make();
+    v.push_back(v[0]);
+    CHECK(v == vector<string>{string{STR}, string{"b"}, string{STR}});
+  }
+
+  SUBCASE("push_back move") {
+    auto v = make();
+    v.push_back(std::move(v[0]));
+    CHECK(v.size() == 3U);
+    CHECK(v[2] == STR);
+  }
+
+  SUBCASE("emplace_back") {
+    auto v = make();
+    v.emplace_back(v[0]);
+    CHECK(v == vector<string>{string{STR}, string{"b"}, string{STR}});
+  }
+
+  SUBCASE("insert") {
+    auto v = make();
+    v.insert(begin(v) + 1, v[0]);
+    CHECK(v == vector<string>{string{STR}, string{STR}, string{"b"}});
+  }
+
+  SUBCASE("insert count") {
+    auto v = make();
+    v.insert(begin(v) + 1, 2U, v[0]);
+    CHECK(v ==
+          vector<string>{string{STR}, string{STR}, string{STR}, string{"b"}});
+  }
+}
+
+TEST_CASE("insert count destroys new elements if a copy throws") {
+  struct value {
+    explicit value(int& copies) : copies_{&copies} {}
+    value(value const& o) : copies_{o.copies_}, data_{o.data_} {
+      if (++*copies_ == 3) {
+        throw std::runtime_error{"copy"};
+      }
+    }
+    value(value&&) = default;
+    value& operator=(value const&) = default;
+    value& operator=(value&&) = default;
+    int* copies_;
+    std::shared_ptr<int> data_{std::make_shared<int>(1)};
+  };
+
+  for (auto const capacity : {1U, 8U}) {
+    auto copies = 0;
+    auto v = cista::raw::vector<value>{};
+    v.reserve(capacity);
+    v.emplace_back(copies);
+    CHECK_THROWS(v.insert(v.begin(), 4U, v[0]));
+    CHECK(v.size() == 1U);
+    CHECK(v[0].data_.use_count() == 1);
+  }
+}
+
+TEST_CASE("push_back beyond the size_type limit throws") {
+  auto v = cista::raw::vector_map<std::uint8_t, int>{};
+  for (auto i = 0; i != 255; ++i) {
+    v.push_back(i);
+  }
+  CHECK_THROWS(v.push_back(255));
+  CHECK_THROWS(v.emplace_back(255));
+  CHECK_THROWS(v.insert(v.begin(), 255));
+  CHECK_THROWS(v.insert(v.begin(), std::uint8_t{1U}, 255));
+  CHECK(v.size() == 255U);
+  CHECK(v.back() == 254);
+}
+
+TEST_CASE("range insert beyond the size_type limit throws") {
+  // std::uint8_t as size type: at most 255 elements.
+  using vec = cista::raw::vector_map<std::uint8_t, int>;
+
+  auto const make = [](int const size) {
+    auto v = vec{};
+    for (auto i = 0; i != size; ++i) {
+      v.push_back(i);
+    }
+    return v;
+  };
+
+  SUBCASE("forward iterator") {
+    // 254 + 2 = 256 wraps around to 0: has to throw instead of writing behind
+    // the allocated memory and leaves the vector unchanged.
+    auto v = make(254);
+    auto const two = std::vector<int>{1, 2};
+    CHECK_THROWS(v.insert(v.begin(), two.begin(), two.end()));
+    CHECK(v == make(254));
+
+    // 300 does not fit into std::uint8_t itself (300 % 256 = 44, 10 + 44 would
+    // fit): the number of new elements has to be checked before the cast.
+    auto small = make(10);
+    auto const many = std::vector<int>(300U, 7);
+    CHECK_THROWS(small.insert(small.end(), many.begin(), many.end()));
+    CHECK(small == make(10));
+
+    // Exactly 255 elements still fit.
+    auto const one = std::vector<int>{254};
+    v.insert(v.end(), one.begin(), one.end());
+    CHECK(v == make(255));
+  }
+
+  SUBCASE("input iterator") {
+    // The number of new elements is not known in advance: the element that does
+    // not fit anymore throws.
+    auto v = make(255);
+    auto in = std::istringstream{"1 2"};
+    CHECK_THROWS(v.insert(v.end(), std::istream_iterator<int>{in},
+                          std::istream_iterator<int>{}));
+    CHECK(v == make(255));
+
+    // Exactly 255 elements still fit.
+    auto fits = make(254);
+    auto in_fits = std::istringstream{"254"};
+    fits.insert(fits.end(), std::istream_iterator<int>{in_fits},
+                std::istream_iterator<int>{});
+    CHECK(fits == make(255));
+  }
 }
 
 TEST_CASE("erase duplicates") {
