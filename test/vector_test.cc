@@ -587,6 +587,31 @@ TEST_CASE("resize to a smaller size destroys the removed elements") {
   CHECK(resize_test_live == 0);
 }
 
+TEST_CASE("insert and erase return the same position as std::vector") {
+  auto const check = [](auto&& fn) {
+    auto uut = cista::raw::vector<int>{1, 2, 3, 4, 5};
+    auto ref = std::vector<int>{1, 2, 3, 4, 5};
+    auto const uut_it = fn(uut);
+    auto const ref_it = fn(ref);
+    CHECK(std::distance(uut.begin(), uut_it) ==
+          std::distance(ref.begin(), ref_it));
+    CHECK(std::equal(uut.begin(), uut.end(), ref.begin(), ref.end()));
+  };
+
+  check([](auto& v) { return v.insert(v.begin() + 1, 9); });
+  check([](auto& v) { return v.insert(v.end(), 9); });
+  check([](auto& v) { return v.insert(v.begin() + 1, 3U, 9); });
+  check([](auto& v) { return v.insert(v.begin() + 1, 0U, 9); });
+  check([](auto& v) {
+    auto in = std::istringstream{"7 8 9"};
+    return v.insert(v.begin() + 1, std::istream_iterator<int>{in},
+                    std::istream_iterator<int>{});
+  });
+  check([](auto& v) { return v.erase(v.begin() + 1, v.begin() + 3); });
+  check([](auto& v) { return v.erase(v.begin() + 1, v.begin() + 1); });
+  check([](auto& v) { return v.erase(v.begin() + 3, v.end()); });
+}
+
 TEST_CASE("copy and move an array of vectors") {
   // 32bit MSVC copies/moves larger arrays through a helper that calls the
   // copy/move constructor with a single argument.
