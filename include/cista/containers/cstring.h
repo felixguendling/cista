@@ -84,17 +84,21 @@ struct generic_cstring {
 
   void set_owning(char const* str, msize_t const len) {
     assert(str != nullptr || len == 0U);
-    reset();
-    if (len == 0U) {
-      return;
-    }
-    s_.remaining_ = static_cast<int8_t>(
-        std::max(static_cast<int32_t>(short_length_limit - len), -1));
-    if (is_short()) {
-      std::memcpy(s_.s_, str, len);
+    // Copy before releasing the memory: str may point into this string.
+    if (len <= short_length_limit) {
+      auto s = stack{};
+      if (len != 0U) {
+        std::memcpy(s.s_, str, len);
+      }
+      s.remaining_ = static_cast<int8_t>(short_length_limit - len);
+      reset();
+      s_ = s;
     } else {
-      h_ = heap(len, owning);
-      std::memcpy(data(), str, len);
+      auto h = heap(len, owning);
+      std::memcpy(const_cast<char*>(static_cast<char const*>(h.ptr_)), str,
+                  len);
+      reset();
+      h_ = h;
     }
   }
 
@@ -117,6 +121,9 @@ struct generic_cstring {
   }
 
   void move_from(generic_cstring&& s) noexcept {
+    if (&s == this) {
+      return;
+    }
     reset();
 
     if (s.is_short()) {
@@ -136,6 +143,9 @@ struct generic_cstring {
   }
 
   void copy_from(generic_cstring const& s) {
+    if (&s == this) {
+      return;
+    }
     reset();
     if (s.is_short()) {
       std::memcpy(static_cast<void*>(this), &s, sizeof(s));
