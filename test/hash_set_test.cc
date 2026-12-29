@@ -255,3 +255,23 @@ TEST_CASE("string view get") {
   CHECK(s.erase("2") == 0);
 }
 #endif
+
+TEST_CASE("hash_set serialize after erase") {
+  using set = cista::offset::hash_set<int>;
+  for (auto n = 0; n != 70; ++n) {
+    for (auto const step : {1, 2, 3}) {
+      auto s = set{};
+      for (auto i = 0; i != n; ++i) {
+        s.emplace(i);
+      }
+      for (auto i = 0; i < n; i += step) {
+        s.erase(i);
+      }
+      for (auto i = 0; i != 5; ++i) {
+        auto const buf = cista::serialize(s);
+        CHECK(*cista::deserialize<set>(buf) == s);
+        s.emplace(1000 + i);
+      }
+    }
+  }
+}
