@@ -301,14 +301,7 @@ struct hash_storage {
     if (&other == this) {
       return *this;
     }
-    clear();
-    if (other.size() == 0U) {
-      return *this;
-    }
-    for (const auto& v : other) {
-      emplace(v);
-    }
-    return *this;
+    return *this = hash_storage(other);
   }
 
   ~hash_storage() { clear(); }

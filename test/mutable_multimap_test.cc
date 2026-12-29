@@ -1,3 +1,8 @@
+#include <algorithm>
+#include <iterator>
+#include <utility>
+#include <vector>
+
 #include "doctest.h"
 
 #ifdef SINGLE_HEADER
@@ -422,4 +427,86 @@ TEST_CASE("mutable_fws_multimap_test, erase key updates element count") {
 
   mm[1U].push_back(4);
   CHECK(mm.element_count() == 2U);
+}
+
+// The added value is an element of the multimap itself. Growing the bucket can
+// move all elements to new memory, so the value must be read before.
+TEST_CASE("mutable_fws_multimap_test, add an own element") {
+  auto mm = mutable_fws_multimap<unsigned, int>{};
+  mm[0U].push_back(7);
+  mm[0U].push_back(8);
+
+  for (auto i = 0; i != 100; ++i) {
+    // Same bucket.
+    mm[0U].push_back(mm[0U][0U]);
+    mm[0U].emplace_back(mm[0U][0U]);
+    // Other bucket.
+    mm[1U].push_back(mm[0U][0U]);
+  }
+
+  CHECK(mm[0U].size() == 202U);
+  CHECK(mm[0U][1U] == 8);
+  CHECK(std::count(mm[0U].begin(), mm[0U].end(), 7) == 201);
+  CHECK(mm[1U].size() == 100U);
+  CHECK(std::count(mm[1U].begin(), mm[1U].end(), 7) == 100);
+}
+
+// Inserting in front of the inserted element shifts it by one: the value it had
+// before the call has to be inserted, not the one that is moved to its place.
+TEST_CASE("mutable_fws_multimap_test, insert an own element") {
+  auto mm = mutable_fws_multimap<unsigned, int>{};
+  auto bucket = mm[0U];
+  for (auto const x : {1, 2, 3}) {
+    bucket.push_back(x);
+  }
+
+  // 3 1 2 3: fits into the capacity of four.
+  auto it = bucket.insert(bucket.begin(), bucket[2U]);
+  CHECK(it == bucket.begin());
+  CHECK(std::vector<int>(bucket.begin(), bucket.end()) ==
+        std::vector<int>{3, 1, 2, 3});
+
+  // 3 2 1 2 3: the bucket has to grow.
+  it = bucket.insert(std::next(bucket.begin()), std::move(bucket[2U]));
+  CHECK(std::distance(bucket.begin(), it) == 1);
+  CHECK(std::vector<int>(bucket.begin(), bucket.end()) ==
+        std::vector<int>{3, 2, 1, 2, 3});
+}
+
+// erase returns the position behind the erased elements.
+TEST_CASE("mutable_fws_multimap_test, erase returns the next element") {
+  auto mm = mutable_fws_multimap<unsigned, int>{};
+  auto bucket = mm[0U];
+  for (auto const x : {1, 2, 3, 4, 5, 6}) {
+    bucket.push_back(x);
+  }
+
+  // One element: 1 3 4 5 6
+  auto it = bucket.erase(std::next(bucket.begin()));
+  CHECK(std::distance(bucket.begin(), it) == 1);
+  CHECK(*it == 3);
+
+  // A range: 1 5 6
+  it = bucket.erase(it, std::next(it, 2));
+  CHECK(std::distance(bucket.begin(), it) == 1);
+  CHECK(*it == 5);
+
+  // An empty range changes nothing.
+  it = bucket.erase(it, it);
+  CHECK(std::distance(bucket.begin(), it) == 1);
+  CHECK(bucket.size() == 3U);
+
+  // The last element: nothing is left behind it.
+  it = bucket.erase(std::prev(bucket.end()));
+  CHECK(it == bucket.end());
+  CHECK(std::vector<int>(bucket.begin(), bucket.end()) ==
+        std::vector<int>{1, 5});
+
+  // The usual loop to erase while iterating visits every element: 1 and 5 are
+  // odd, so nothing remains.
+  for (auto i = bucket.begin(); i != bucket.end();) {
+    i = *i % 2 == 1 ? bucket.erase(i) : std::next(i);
+  }
+  CHECK(bucket.empty());
+  CHECK(mm.element_count() == 0U);
 }

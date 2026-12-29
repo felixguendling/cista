@@ -233,6 +233,37 @@ TEST_CASE("hash_map move assignment from a map owned by an entry") {
   CHECK(root.find(2) != root.end());
 }
 
+// Entry of a map that owns further maps and can be copied.
+struct shared_nested {
+  using map = cista::raw::hash_map<int, shared_nested>;
+  std::shared_ptr<map> children_;
+};
+
+// The assignment destroys the old entries of root and with them the map that is
+// being copied, so it must be copied before.
+TEST_CASE("hash_map copy assignment from a map owned by an entry") {
+  auto inner = shared_nested::map{};
+  inner.emplace(2, shared_nested{});
+  inner.emplace(3, shared_nested{});
+  auto root = shared_nested::map{};
+  root.emplace(1, shared_nested{std::make_shared<shared_nested::map>(inner)});
+
+  root = std::as_const(*root.at(1).children_);
+  CHECK(root.size() == 2U);
+  CHECK(root.find(1) == root.end());
+  CHECK(root.find(2) != root.end());
+  CHECK(root.find(3) != root.end());
+
+  // An empty map can be assigned as well.
+  root = shared_nested::map{};
+  CHECK(root.empty());
+  auto const empty = shared_nested::map{};
+  inner = empty;
+  CHECK(inner.empty());
+  inner.emplace(4, shared_nested{});
+  CHECK(inner.size() == 1U);
+}
+
 // Key type that can be constructed from everything (like std::any), also from
 // the hash_set itself.
 struct any_key {

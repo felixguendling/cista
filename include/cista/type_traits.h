@@ -22,4 +22,9 @@ struct is_string_helper : std::false_type {};
 template <class T>
 constexpr bool is_string_v = is_string_helper<std::remove_cv_t<T>>::value;
 
+template <typename T>
+constexpr bool is_owning_rvalue_v =
+    !std::is_lvalue_reference_v<T> &&
+    !std::is_trivially_destructible_v<std::remove_reference_t<T>>;
+
 }  // namespace cista

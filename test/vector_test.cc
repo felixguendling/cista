@@ -6,6 +6,8 @@
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#include <string>
+#include <utility>
 #include <vector>
 
 #include "doctest.h"
@@ -649,4 +651,75 @@ TEST_CASE("growth beyond the largest power of two of size_type") {
   CHECK(v.size() == 255U);
   CHECK(v.front() == 0);
   CHECK(v.back() == 254);
+}
+
+// Tree node: a vector of nodes that own vectors of nodes.
+struct tree_node {
+  cista::raw::vector<tree_node> children_;
+  int id_{0};
+};
+
+// The assignment destroys the old elements of the vector and with them the
+// assigned one. Therefore, its content has to be taken before.
+TEST_CASE("vector assignment from a vector owned by an element") {
+  auto const make_tree = []() {
+    auto root = cista::raw::vector<tree_node>{};
+    root.emplace_back();
+    root[0].id_ = 1;
+    root[0].children_.resize(2U);
+    root[0].children_[0].id_ = 2;
+    root[0].children_[1].id_ = 3;
+    root[0].children_[1].children_.resize(1U);
+    root[0].children_[1].children_[0].id_ = 4;
+    return root;
+  };
+
+  // Afterwards, the nodes 2 and 3 are at the top, 4 is still a child of 3.
+  auto const check = [](cista::raw::vector<tree_node> const& v) {
+    CHECK(v.size() == 2U);
+    CHECK(v[0].id_ == 2);
+    CHECK(v[1].id_ == 3);
+    CHECK(v[1].children_.size() == 1U);
+    CHECK(v[1].children_[0].id_ == 4);
+  };
+
+  auto copied = make_tree();
+  auto const& children = copied[0].children_;
+  copied = children;
+  check(copied);
+
+  auto moved = make_tree();
+  moved = std::move(moved[0].children_);
+  check(moved);
+}
+
+// The vector lives in the buffer, but the assigned string has its own memory on
+// the heap. Assigning another vector has to free it (checked by the leak
+// detection of the address sanitizer).
+TEST_CASE("copy assignment to a deserialized vector") {
+  using vec = cista::offset::vector<cista::offset::string>;
+  auto const x = std::string(100U, 'x');
+  auto const y = std::string(60U, 'y');
+
+  auto original = vec{};
+  original.emplace_back("a");
+  original.emplace_back("b");
+  auto buf = cista::serialize(original);
+
+  auto* v = cista::deserialize<vec>(buf);
+  (*v)[0] = x;
+  CHECK((*v)[0] == x);
+
+  auto other = vec{};
+  other.emplace_back(y);
+  other.emplace_back("c");
+  other.emplace_back("d");
+  *v = other;
+  CHECK(v->size() == 3U);
+  CHECK((*v)[0] == y);
+  CHECK((*v)[2] == "d");
+  CHECK(other.size() == 3U);
+
+  // The new elements are on the heap, which the buffer does not free.
+  v->~vec();
 }

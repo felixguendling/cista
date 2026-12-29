@@ -146,15 +146,17 @@ struct dynamic_fws_multimap_base {
 
     template <bool IsConst = Const, typename = std::enable_if_t<!IsConst>>
     iterator insert(iterator it, value_type const& val) {
+      auto const copy = val;
       auto insert_it = prepare_insert(it);
-      *insert_it = val;
+      *insert_it = copy;
       return insert_it;
     }
 
     template <bool IsConst = Const, typename = std::enable_if_t<!IsConst>>
     iterator insert(iterator it, value_type&& val) {
+      auto copy = std::move(val);
       auto insert_it = prepare_insert(it);
-      *insert_it = std::move(val);
+      *insert_it = std::move(copy);
       return insert_it;
     }
 
@@ -207,14 +209,15 @@ struct dynamic_fws_multimap_base {
     template <bool IsConst = Const, typename = std::enable_if_t<!IsConst>>
     iterator erase(iterator pos) {
       auto last = std::prev(end());
-      while (pos < last) {
-        std::swap(*pos, *std::next(pos));
-        pos = std::next(pos);
+      auto it = pos;
+      while (it < last) {
+        std::swap(*it, *std::next(it));
+        it = std::next(it);
       }
-      (*pos).~T();
+      (*it).~T();
       --get_index().size_;
       --mutable_mm().element_count_;
-      return end();
+      return pos;
     }
 
     template <bool IsConst = Const, typename = std::enable_if_t<!IsConst>>
@@ -228,7 +231,7 @@ struct dynamic_fws_multimap_base {
         get_index().size_ -= count;
         mutable_mm().element_count_ -= count;
       }
-      return end();
+      return first;
     }
 
   protected:
@@ -602,8 +605,9 @@ struct dynamic_fws_multimap_base {
   }
 
   size_type push_back_entry(size_type const map_index, value_type const& val) {
+    auto const copy = val;
     auto const data_index = insert_new_entry(map_index);
-    data_[data_index] = val;
+    data_[data_index] = copy;
     ++element_count_;
     return data_index;
   }
@@ -611,8 +615,9 @@ struct dynamic_fws_multimap_base {
   template <typename... Args>
   size_type emplace_back_entry(size_type const i, Args&&... args) {
     auto const map_index = to_idx(i);
+    auto val = value_type{std::forward<Args>(args)...};
     auto const data_index = insert_new_entry(map_index);
-    data_[data_index] = value_type{std::forward<Args>(args)...};
+    data_[data_index] = std::move(val);
     ++element_count_;
     return data_index;
   }

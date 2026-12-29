@@ -83,15 +83,16 @@ struct basic_vector {
 
   basic_vector& operator=(basic_vector&& arr) noexcept {
     if (&arr != this) {
+      auto tmp = basic_vector(std::move(arr));
       deallocate();
 
-      el_ = arr.el_;
-      used_size_ = arr.used_size_;
-      self_allocated_ = arr.self_allocated_;
-      allocated_size_ = arr.allocated_size_;
+      el_ = tmp.el_;
+      used_size_ = tmp.used_size_;
+      self_allocated_ = tmp.self_allocated_;
+      allocated_size_ = tmp.allocated_size_;
 
-      if (arr.self_allocated_) {
-        arr.reset();
+      if (tmp.self_allocated_) {
+        tmp.reset();
       }
     }
     return *this;
@@ -99,7 +100,13 @@ struct basic_vector {
 
   basic_vector& operator=(basic_vector const& arr) {
     if (&arr != this) {
-      set(arr);
+      if constexpr (std::is_trivially_copyable_v<T>) {
+        set(arr);
+      } else {
+        auto copy = basic_vector(arr);
+        clear();
+        *this = std::move(copy);
+      }
     }
     return *this;
   }

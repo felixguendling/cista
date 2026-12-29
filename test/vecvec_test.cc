@@ -3,6 +3,8 @@
 #include <memory>
 #include <set>
 #include <stdexcept>
+#include <string>
+#include <utility>
 #include <vector>
 
 #include "doctest.h"
@@ -424,4 +426,97 @@ TEST_CASE("paged_vecvec buckets compare contents, iterators positions") {
 
   auto const empty = cista::paged_vecvec<idx_t, data_t, key>{};
   CHECK(empty.begin() == empty.end());
+}
+
+// The strings are longer than the small string buffer: moving them out would
+// leave empty strings in the source.
+TEST_CASE("vecvec emplace_back only moves from temporary containers") {
+  using vecvec_t = cista::raw::vecvec<unsigned, std::string>;
+  auto const a = std::string(40U, 'a');
+  auto const b = std::string(50U, 'b');
+
+  // An lvalue is copied.
+  auto src = std::vector<std::string>{a, b};
+  auto v = vecvec_t{};
+  v.emplace_back(src);
+  CHECK(src == std::vector<std::string>{a, b});
+  CHECK(v[0U].at(0U) == a);
+  CHECK(v[0U].at(1U) == b);
+
+  // v[0U] is a temporary, but only a view: the strings still belong to v.
+  auto copy = vecvec_t{};
+  copy.emplace_back(v[0U]);
+  CHECK(v[0U].at(0U) == a);
+  CHECK(v[0U].at(1U) == b);
+  CHECK(copy[0U].at(1U) == b);
+
+  // Strings of an expiring container are moved: the characters stay where they
+  // are.
+  auto const* chars = src[1U].data();
+  v.emplace_back(std::move(src));
+  CHECK(v[1U].at(1U) == b);
+  CHECK(v[1U].at(1U).data() == chars);
+}
+
+// The four values fill the memory of the data vector exactly, so that adding
+// the bucket again has to move the values that are being copied.
+TEST_CASE("vecvec emplace_back of an own bucket") {
+  auto v = cista::raw::vecvec<unsigned, unsigned>{};
+  v.emplace_back(std::vector<unsigned>{1U, 2U, 3U, 4U});
+
+  auto const& c = v;
+  v.emplace_back(v[0U]);
+  v.emplace_back(c[1U]);
+
+  CHECK(v.size() == 3U);
+  for (auto i = 0U; i != 3U; ++i) {
+    CHECK(std::vector<unsigned>(v[i].begin(), v[i].end()) ==
+          std::vector<unsigned>{1U, 2U, 3U, 4U});
+  }
+}
+
+// Pages of two, four, ... entries: push_back of an entry of the bucket itself
+// has to move the bucket to a bigger page while the entry is being read. The
+// old page is reused for the free list, which overwrites its first bytes.
+TEST_CASE("paged_vecvec bucket push_back of an own element") {
+  using data_t = cista::paged<cista::raw::vector<unsigned>>;
+  using idx_t = cista::raw::vector<data_t::page_t>;
+  auto v = cista::paged_vecvec<idx_t, data_t, unsigned>{};
+  v.emplace_back(std::vector<unsigned>{7U, 8U});
+
+  for (auto i = 0U; i != 100U; ++i) {
+    v[0U].push_back(v[0U][0U]);
+  }
+
+  CHECK(v[0U].size() == 102U);
+  CHECK(v[0U][1U] == 8U);
+  CHECK(std::count(v[0U].begin(), v[0U].end(), 7U) == 101);
+}
+
+// insert returns the position of the new element, not the one behind it.
+TEST_CASE("paged_vecvec bucket insert returns the inserted element") {
+  using data_t = cista::paged<cista::raw::vector<unsigned>>;
+  using idx_t = cista::raw::vector<data_t::page_t>;
+  auto v = cista::paged_vecvec<idx_t, data_t, unsigned>{};
+  v.emplace_back(std::vector<unsigned>{1U, 2U, 3U});
+
+  auto bucket = v[0U];
+
+  // In the middle: 1 9 2 3
+  auto it = bucket.insert(bucket.begin() + 1, 9U);
+  CHECK(std::distance(bucket.begin(), it) == 1);
+  CHECK(*it == 9U);
+
+  // At the front: 8 1 9 2 3
+  it = bucket.insert(bucket.begin(), 8U);
+  CHECK(it == bucket.begin());
+  CHECK(*it == 8U);
+
+  // At the end: 8 1 9 2 3 7
+  it = bucket.insert(bucket.end(), 7U);
+  CHECK(std::distance(bucket.begin(), it) == 5);
+  CHECK(*it == 7U);
+
+  CHECK(std::vector<unsigned>(bucket.begin(), bucket.end()) ==
+        std::vector<unsigned>{8U, 1U, 9U, 2U, 3U, 7U});
 }

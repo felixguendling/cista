@@ -2,6 +2,7 @@
 #include <limits>
 #include <memory>
 #include <set>
+#include <string>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -207,4 +208,97 @@ TEST_CASE("nvec buckets compare contents, iterators positions") {
   CHECK(c.begin() + 3 == c.end());
   CHECK(*(c.begin() + 1) == c[0U]);
   CHECK(v[0U].begin() != v[0U].begin() + 1);
+}
+
+// size(i, j, ...) is the size of the bucket selected by the given indices. The
+// outer index has to be compared with the number of outer buckets, and every
+// further index goes one level down.
+TEST_CASE("nvec size with three dimensions") {
+  auto v = cista::raw::nvec<unsigned, unsigned, 3U>{};
+  CHECK_THROWS(v.size(0U));
+
+  v.emplace_back(std::vector<std::vector<std::vector<unsigned>>>{
+      {{1U, 2U, 3U}, {4U}}, {{5U, 6U}}, {}});
+  v.emplace_back(
+      std::vector<std::vector<std::vector<unsigned>>>{{{}, {7U}, {8U, 9U}}});
+
+  // Outer buckets: 3 and 1 entries.
+  CHECK(v.size() == 2U);
+  CHECK(v.size(0U) == 3U);
+  CHECK(v.size(1U) == 1U);
+
+  // Middle level: the third entry of the first bucket is empty.
+  CHECK(v.size(0U, 0U) == 2U);
+  CHECK(v.size(0U, 1U) == 1U);
+  CHECK(v.size(0U, 2U) == 0U);
+  CHECK(v.size(1U, 0U) == 3U);
+
+  // Innermost level: number of values.
+  CHECK(v.size(0U, 0U, 0U) == 3U);
+  CHECK(v.size(0U, 0U, 1U) == 1U);
+  CHECK(v.size(0U, 1U, 0U) == 2U);
+  CHECK(v.size(1U, 0U, 0U) == 0U);
+  CHECK(v.size(1U, 0U, 1U) == 1U);
+  CHECK(v.size(1U, 0U, 2U) == 2U);
+
+  // Only two outer buckets exist, although the index vectors are longer.
+  CHECK_THROWS(v.size(2U));
+  CHECK_THROWS(v.size(2U, 0U));
+  CHECK_THROWS(v.size(2U, 0U, 0U));
+}
+
+// Same check for two dimensions: with one outer bucket, index 1 is invalid.
+TEST_CASE("nvec size checks the number of outer buckets") {
+  auto v = cista::raw::nvec<unsigned, unsigned, 2U>{};
+  v.emplace_back(std::vector<std::vector<unsigned>>{{1U, 2U}, {3U}, {4U}});
+
+  CHECK(v.size(0U) == 3U);
+  CHECK(v.size(0U, 0U) == 2U);
+  for (auto const i : {1U, 2U, std::numeric_limits<unsigned>::max()}) {
+    CHECK_THROWS(v.size(i));
+    CHECK_THROWS(v.size(i, 0U));
+  }
+}
+
+// The strings are longer than the small string buffer: moving them out would
+// leave empty strings in the source.
+TEST_CASE("nvec emplace_back leaves the source unchanged") {
+  using nvec_t = cista::raw::nvec<unsigned, std::string, 2U>;
+  auto const a = std::string(40U, 'a');
+  auto const b = std::string(50U, 'b');
+
+  // A container of containers.
+  auto src = std::vector<std::vector<std::string>>{{a}, {b, a}};
+  auto v = nvec_t{};
+  v.emplace_back(src);
+  CHECK(src == std::vector<std::vector<std::string>>{{a}, {b, a}});
+  CHECK(v[0U][1U].at(0U) == b);
+
+  // v[0U] is a temporary, but only a view: the strings still belong to v.
+  auto copy = nvec_t{};
+  copy.emplace_back(v[0U]);
+  CHECK(v[0U][0U].at(0U) == a);
+  CHECK(v[0U][1U].at(0U) == b);
+  CHECK(copy[0U][1U].at(0U) == b);
+}
+
+// The four values fill the memory of the data vector exactly, so that adding
+// the bucket again has to move the values that are being copied.
+TEST_CASE("nvec emplace_back of an own bucket") {
+  auto v = cista::raw::nvec<unsigned, unsigned, 2U>{};
+  v.emplace_back(std::vector<std::vector<unsigned>>{{1U, 2U, 3U}, {4U}});
+
+  auto const& c = v;
+  v.emplace_back(v[0U]);
+  v.emplace_back(c[1U]);
+
+  CHECK(v.size() == 3U);
+  for (auto i = 0U; i != 3U; ++i) {
+    CHECK(v.size(i) == 2U);
+    CHECK(v[i][0U].size() == 3U);
+    CHECK(v[i][0U].at(0U) == 1U);
+    CHECK(v[i][0U].at(2U) == 3U);
+    CHECK(v[i][1U].size() == 1U);
+    CHECK(v[i][1U].at(0U) == 4U);
+  }
 }

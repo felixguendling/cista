@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <iterator>
 #include <string_view>
+#include <type_traits>
 
 #include "cista/containers/array.h"
 #include "cista/containers/vector.h"
@@ -569,13 +570,9 @@ struct basic_nvec {
 
   template <typename... Indices>
   size_type size(Key const first, Indices... rest) const {
-    constexpr auto const I = sizeof...(Indices);
-    verify(to_idx(first) < index_[I].size(), "nvec::at: index out of range");
-    if (sizeof...(Indices) == 0U) {
-      return get_size<N - sizeof...(Indices) - 1>(first);
-    } else {
-      return get_size<N - sizeof...(Indices) - 1>(index_[I][first], rest...);
-    }
+    static_assert(sizeof...(Indices) < N);
+    verify(to_idx(first) < size(), "nvec::size: index out of range");
+    return get_size<N - 1>(to_idx(first), rest...);
   }
 
   template <typename... Indices>
@@ -624,8 +621,12 @@ struct basic_nvec {
   void add(Container&& c) {
     if constexpr (L == 0) {
       index_[0].push_back(static_cast<size_type>(data_.size() + c.size()));
-      data_.insert(std::end(data_), std::make_move_iterator(std::begin(c)),
-                   std::make_move_iterator(std::end(c)));
+      if constexpr (std::is_same_v<std::decay_t<Container>, bucket_t> ||
+                    std::is_same_v<std::decay_t<Container>, const_bucket_t>) {
+        data_.reserve(
+            static_cast<typename DataVec::size_type>(data_.size() + c.size()));
+      }
+      data_.insert(std::end(data_), std::begin(c), std::end(c));
     } else {
       index_[L].push_back(
           static_cast<size_type>(index_[L - 1].size() + c.size() - 1U));
@@ -638,11 +639,8 @@ struct basic_nvec {
   template <std::size_t L, typename... Rest>
   size_type get_size(index_value_type const i, index_value_type const j,
                      Rest... rest) const {
-    if constexpr (sizeof...(Rest) == 0U) {
-      return index_[L][i + j + 1] - index_[L][i + j];
-    } else {
-      return get_size<L>(index_[L][i + j], rest...);
-    }
+    return get_size<L - 1>(static_cast<index_value_type>(index_[L][i] + j),
+                           rest...);
   }
 
   template <std::size_t L>

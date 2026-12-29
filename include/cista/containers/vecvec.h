@@ -10,6 +10,7 @@
 #include "cista/const_iterator.h"
 #include "cista/containers/vector.h"
 #include "cista/gpu_compat.h"
+#include "cista/type_traits.h"
 #include "cista/verify.h"
 
 namespace cista {
@@ -386,9 +387,20 @@ struct basic_vecvec {
     if (bucket_starts_.empty()) {
       bucket_starts_.emplace_back(index_value_type{0U});
     }
-    data_.insert(std::end(data_),  //
-                 std::make_move_iterator(std::begin(bucket)),
-                 std::make_move_iterator(std::end(bucket)));
+    if constexpr (std::is_same_v<std::decay_t<Container>,
+                                 basic_bucket<false>> ||
+                  std::is_same_v<std::decay_t<Container>,
+                                 basic_const_bucket<false>>) {
+      data_.reserve(static_cast<typename DataVec::size_type>(data_.size() +
+                                                             bucket.size()));
+    }
+    if constexpr (is_owning_rvalue_v<Container>) {
+      data_.insert(std::end(data_),  //
+                   std::make_move_iterator(std::begin(bucket)),
+                   std::make_move_iterator(std::end(bucket)));
+    } else {
+      data_.insert(std::end(data_), std::begin(bucket), std::end(bucket));
+    }
     bucket_starts_.emplace_back(static_cast<index_value_type>(data_.size()));
   }
 
