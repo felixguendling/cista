@@ -258,9 +258,7 @@ struct basic_vector {
     auto const old_size = used_size_;
 
     for (; !(first == last); ++first) {
-      reserve(used_size_ + 1);
-      new (el_ + used_size_) T{std::forward<decltype(*first)>(*first)};
-      ++used_size_;
+      emplace_back(std::forward<decltype(*first)>(*first));
     }
 
     return std::rotate(begin() + old_offset, begin() + old_size, end());
@@ -274,7 +272,12 @@ struct basic_vector {
     }
 
     auto const pos_idx = pos - begin();
-    auto const new_count = static_cast<size_type>(std::distance(first, last));
+    auto const n = std::distance(first, last);
+    verify(
+        static_cast<std::uint64_t>(n) <=
+            std::uint64_t{std::numeric_limits<size_type>::max()} - used_size_,
+        "cista::vector: size_type exhausted");
+    auto const new_count = static_cast<size_type>(n);
     reserve(used_size_ + new_count);
     pos = begin() + pos_idx;
 

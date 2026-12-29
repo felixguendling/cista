@@ -1,9 +1,12 @@
 #include <cstdint>
 #include <any>
 #include <array>
+#include <iterator>
 #include <memory>
 #include <set>
+#include <sstream>
 #include <stdexcept>
+#include <vector>
 
 #include "doctest.h"
 
@@ -274,6 +277,57 @@ TEST_CASE("push_back beyond the size_type limit throws") {
   CHECK_THROWS(v.insert(v.begin(), std::uint8_t{1U}, 255));
   CHECK(v.size() == 255U);
   CHECK(v.back() == 254);
+}
+
+TEST_CASE("range insert beyond the size_type limit throws") {
+  // std::uint8_t as size type: at most 255 elements.
+  using vec = cista::raw::vector_map<std::uint8_t, int>;
+
+  auto const make = [](int const size) {
+    auto v = vec{};
+    for (auto i = 0; i != size; ++i) {
+      v.push_back(i);
+    }
+    return v;
+  };
+
+  SUBCASE("forward iterator") {
+    // 254 + 2 = 256 wraps around to 0: has to throw instead of writing behind
+    // the allocated memory and leaves the vector unchanged.
+    auto v = make(254);
+    auto const two = std::vector<int>{1, 2};
+    CHECK_THROWS(v.insert(v.begin(), two.begin(), two.end()));
+    CHECK(v == make(254));
+
+    // 300 does not fit into std::uint8_t itself (300 % 256 = 44, 10 + 44 would
+    // fit): the number of new elements has to be checked before the cast.
+    auto small = make(10);
+    auto const many = std::vector<int>(300U, 7);
+    CHECK_THROWS(small.insert(small.end(), many.begin(), many.end()));
+    CHECK(small == make(10));
+
+    // Exactly 255 elements still fit.
+    auto const one = std::vector<int>{254};
+    v.insert(v.end(), one.begin(), one.end());
+    CHECK(v == make(255));
+  }
+
+  SUBCASE("input iterator") {
+    // The number of new elements is not known in advance: the element that does
+    // not fit anymore throws.
+    auto v = make(255);
+    auto in = std::istringstream{"1 2"};
+    CHECK_THROWS(v.insert(v.end(), std::istream_iterator<int>{in},
+                          std::istream_iterator<int>{}));
+    CHECK(v == make(255));
+
+    // Exactly 255 elements still fit.
+    auto fits = make(254);
+    auto in_fits = std::istringstream{"254"};
+    fits.insert(fits.end(), std::istream_iterator<int>{in_fits},
+                std::istream_iterator<int>{});
+    CHECK(fits == make(255));
+  }
 }
 
 TEST_CASE("erase duplicates") {
