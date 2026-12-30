@@ -3,6 +3,8 @@
 #include <cinttypes>
 #include <string_view>
 
+#include "cista/force_inline.h"
+
 namespace cista::wyhash {
 
 constexpr auto const kSecret0 = std::uint64_t{0x2d358dccaa6c78a5U};
@@ -46,12 +48,12 @@ constexpr std::uint64_t read3(char const* p, std::size_t const n) noexcept {
   return (byte(p, 0U) << 16U) | (byte(p, n >> 1U) << 8U) | byte(p, n - 1U);
 }
 
-constexpr std::uint64_t read4(char const* p) noexcept {
+CISTA_FORCE_INLINE constexpr std::uint64_t read4(char const* p) noexcept {
   return byte(p, 0U) | (byte(p, 1U) << 8U) | (byte(p, 2U) << 16U) |
          (byte(p, 3U) << 24U);
 }
 
-constexpr std::uint64_t read8(char const* p) noexcept {
+CISTA_FORCE_INLINE constexpr std::uint64_t read8(char const* p) noexcept {
   return byte(p, 0U) | (byte(p, 1U) << 8U) | (byte(p, 2U) << 16U) |
          (byte(p, 3U) << 24U) | (byte(p, 4U) << 32U) | (byte(p, 5U) << 40U) |
          (byte(p, 6U) << 48U) | (byte(p, 7U) << 56U);
