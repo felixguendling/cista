@@ -33,14 +33,13 @@ namespace detail {
 template <typename T>
 inline char type_id{};
 
-template <typename T, mode Mode>
+template <typename T>
 constexpr bool needs_ptr_check() {
   if constexpr (std::is_pointer_v<T> || std::is_same_v<T, bool>) {
     return true;
-  } else if constexpr (std::is_scalar_v<T> || is_strong_v<T>) {
-    return endian_conversion_necessary<Mode>();
   } else {
-    return !to_tuple_works_v<T>;
+    return !std::is_scalar_v<T> && !is_strong_v<T> && !is_indexed_v<T> &&
+           !to_tuple_works_v<T>;
   }
 }
 
@@ -882,9 +881,20 @@ void deserialize_members(Ctx const& c, T* el) {
 }
 
 template <typename Ctx, typename T>
+void deserialize_deferred(Ctx const& c, T* el) {
+  if (is_mode_disabled(Ctx::MODE, mode::_PHASE_II) && c.is_modified_) {
+    auto const unclaimed = c.unclaimed_;
+    c.unclaimed_ = c.buffer_size();
+    check_state(c, el);
+    c.unclaimed_ = unclaimed;
+  }
+  deserialize_members(c, el);
+}
+
+template <typename Ctx, typename T>
 void deserialize(Ctx const& c, T* el) {
   using Type = decay_t<T>;
-  if constexpr (detail::needs_ptr_check<Type, Ctx::MODE>()) {
+  if constexpr (detail::needs_ptr_check<Type>()) {
     c.check_ptr(el);
   }
   if constexpr (detail::is_owner<Type>::value &&
@@ -903,8 +913,8 @@ void deserialize(Ctx const& c, T* el) {
                 is_mode_disabled(Ctx::MODE, mode::UNCHECKED)) {
     if (c.depth_ == Ctx::kMaxDepth) {
       c.tasks_.push_back({[](void const* ctx, void* x) {
-                            deserialize_members(*static_cast<Ctx const*>(ctx),
-                                                static_cast<T*>(x));
+                            deserialize_deferred(*static_cast<Ctx const*>(ctx),
+                                                 static_cast<T*>(x));
                           },
                           const_cast<void*>(static_cast<void const*>(el))});
       return;
@@ -959,7 +969,7 @@ template <typename Ctx, typename T, template <typename> typename Ptr,
           bool Indexed, typename TemplateSizeType>
 void convert_endian_and_ptr(
     Ctx const& c, basic_vector<T, Ptr, Indexed, TemplateSizeType>* el) {
-  deserialize(c, &el->el_);
+  convert_endian_and_ptr(c, &el->el_);
   c.convert_endian(el->allocated_size_);
   c.convert_endian(el->used_size_);
 }
@@ -991,7 +1001,7 @@ void recurse(Ctx&, basic_vector<T, Ptr, Indexed, TemplateSizeType>* el,
 template <typename Ctx, typename Ptr>
 void convert_endian_and_ptr(Ctx const& c, generic_cstring<Ptr>* el) {
   if (!el->is_short()) {
-    deserialize(c, &el->h_.ptr_);
+    convert_endian_and_ptr(c, &el->h_.ptr_);
     c.convert_endian(el->h_.size_);
   }
 }
@@ -1028,7 +1038,7 @@ void check_state(Ctx const& c, basic_cstring<Ptr>* el) {
 template <typename Ctx, typename Ptr>
 void convert_endian_and_ptr(Ctx const& c, generic_string<Ptr>* el) {
   if (*reinterpret_cast<std::uint8_t const*>(&el->s_.is_short_) == 0U) {
-    deserialize(c, &el->h_.ptr_);
+    convert_endian_and_ptr(c, &el->h_.ptr_);
     c.convert_endian(el->h_.size_);
   }
 }
@@ -1094,11 +1104,12 @@ void recurse(Ctx& c, basic_string_view<Ptr>* el, Fn&& fn) {
 // --- UNIQUE_PTR<T> ---
 template <typename Ctx, typename T, typename Ptr>
 void convert_endian_and_ptr(Ctx const& c, basic_unique_ptr<T, Ptr>* el) {
-  deserialize(c, &el->el_);
+  convert_endian_and_ptr(c, &el->el_);
 }
 
 template <typename Ctx, typename T, typename Ptr>
 void check_state(Ctx const& c, basic_unique_ptr<T, Ptr>* el) {
+  c.check_ptr(el->el_);
   c.check_bool(el->self_allocated_);
   c.require(!el->self_allocated_, "unique_ptr self-allocated");
   c.claim(el->el_ == nullptr ? 0U : sizeof(T));
@@ -1130,8 +1141,8 @@ template <typename Ctx, typename T, template <typename> typename Ptr,
           typename GetKey, typename GetValue, typename Hash, typename Eq>
 void convert_endian_and_ptr(
     Ctx const& c, hash_storage<T, Ptr, GetKey, GetValue, Hash, Eq>* el) {
-  deserialize(c, &el->entries_);
-  deserialize(c, &el->ctrl_);
+  convert_endian_and_ptr(c, &el->entries_);
+  convert_endian_and_ptr(c, &el->ctrl_);
   c.convert_endian(el->size_);
   c.convert_endian(el->capacity_);
   c.convert_endian(el->growth_left_);
