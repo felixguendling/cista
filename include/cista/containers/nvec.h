@@ -623,7 +623,7 @@ struct basic_nvec {
   template <std::size_t L, typename Container>
   void add(Container&& c) {
     if constexpr (L == 0) {
-      index_[0].push_back(static_cast<size_type>(data_.size() + c.size()));
+      index_[0].push_back(to_index<index_value_type>(data_.size(), c.size()));
       if constexpr (std::is_same_v<std::decay_t<Container>, bucket_t> ||
                     std::is_same_v<std::decay_t<Container>, const_bucket_t>) {
         data_.reserve(
@@ -632,7 +632,7 @@ struct basic_nvec {
       data_.insert(std::end(data_), std::begin(c), std::end(c));
     } else {
       index_[L].push_back(
-          static_cast<size_type>(index_[L - 1].size() + c.size() - 1U));
+          to_index<index_value_type>(index_[L - 1].size() - 1U, c.size()));
       for (auto&& x : c) {
         add<L - 1>(x);
       }

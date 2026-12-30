@@ -1,6 +1,7 @@
 #include <cstdint>
 #include <algorithm>
 #include <array>
+#include <limits>
 #include <list>
 #include <memory>
 #include <set>
@@ -596,4 +597,56 @@ TEST_CASE("vecvec and paged_vecvec negative iterator distance") {
   auto ps = cista::paged_vecvec<cista::raw::vector<paged_uint::page_t>,
                                 paged_uint, key>{};
   check_distance(ps);
+}
+
+// The bucket starts are 16 bit numbers here. So there can be up to 65535
+// entries in all buckets together. One more has to be an error: otherwise, the
+// last bucket start would be 0 again.
+TEST_CASE("vecvec more entries than the index type can count") {
+  auto const full = std::vector<int>(65535U, 7);
+  auto v = cista::raw::vecvec<std::uint16_t, int>{};
+  v.emplace_back(full);
+  CHECK(v.size() == 1U);
+  CHECK(v[0U].size() == 65535U);
+
+  SUBCASE("emplace_back container") {
+    CHECK_THROWS(v.emplace_back(std::vector<int>{1}));
+  }
+  SUBCASE("emplace_back initializer list") {
+    CHECK_THROWS(v.emplace_back({1}));
+  }
+  SUBCASE("bucket push_back") { CHECK_THROWS(v[0U].push_back(1)); }
+  SUBCASE("bucket grow") { CHECK_THROWS(v[0U].grow(65536U)); }
+
+  // The existing bucket doesn't change.
+  CHECK(v.size() == 1U);
+  CHECK(v[0U].size() == 65535U);
+  CHECK(*(v[0U].end() - 1) == 7);
+
+  // A larger index type can be chosen independently of the key.
+  auto large = cista::raw::vecvec<std::uint16_t, int, std::uint32_t>{};
+  large.emplace_back(full);
+  large.emplace_back(full);
+  CHECK(large[1U].size() == 65535U);
+  CHECK(*(large[1U].end() - 1) == 7);
+}
+
+// The caller only passes a number here. So number of entries + new entries can
+// be more than the largest std::size_t: 3 + max would be 2, and one of the 3
+// existing entries would be removed.
+TEST_CASE("vecvec huge bucket size") {
+  constexpr auto const kMax = std::numeric_limits<std::size_t>::max();
+  auto v = cista::raw::vecvec<std::uint32_t, int>{};
+  v.emplace_back({1, 2, 3});
+
+  CHECK_THROWS(v.add_back_sized(kMax));
+  CHECK_THROWS(v[0U].grow(kMax));
+
+  CHECK(v.size() == 1U);
+  CHECK(v.data_.size() == 3U);
+  CHECK(v[0U].size() == 3U);
+
+  // A valid size still works.
+  CHECK(v.add_back_sized(2U).size() == 2U);
+  CHECK(v.size() == 2U);
 }

@@ -78,9 +78,10 @@ struct basic_vecvec {
 
     template <typename Args>
     void push_back(Args&& args) {
+      to_index<index_value_type>(map_->data_.size(), 1U);
       map_->data_.insert(std::next(std::begin(map_->data_), bucket_end_idx()),
                          std::forward<Args>(args));
-      for (auto i = i_ + 1; i != map_->bucket_starts_.size(); ++i) {
+      for (auto i = i_ + 1U; i != map_->bucket_starts_.size(); ++i) {
         ++map_->bucket_starts_[i];
       }
     }
@@ -88,12 +89,13 @@ struct basic_vecvec {
     void grow(std::size_t const n, value_type const& value = value_type{}) {
       verify(n >= size(), "bucket::grow: new size < old size");
       auto const growth = n - size();
+      to_index<index_value_type>(map_->data_.size(), growth);
 
       map_->data_.insert(
           std::next(std::begin(map_->data_), bucket_end_idx()),
           static_cast<typename decltype(map_->data_)::size_type>(growth),
           value);
-      for (auto i = i_ + 1; i != map_->bucket_starts_.size(); ++i) {
+      for (auto i = i_ + 1U; i != map_->bucket_starts_.size(); ++i) {
         map_->bucket_starts_[i] += growth;
       }
     }
@@ -374,7 +376,8 @@ struct basic_vecvec {
   CISTA_GPU_COMPAT const_bucket back() const { return at(Key{size() - 1}); }
 
   CISTA_GPU_COMPAT index_value_type size() const {
-    return empty() ? 0U : bucket_starts_.size() - 1;
+    return static_cast<index_value_type>(empty() ? 0U
+                                                 : bucket_starts_.size() - 1U);
   }
   CISTA_GPU_COMPAT bool empty() const { return bucket_starts_.empty(); }
 
@@ -404,15 +407,17 @@ struct basic_vecvec {
     } else {
       data_.insert(std::end(data_), std::begin(bucket), std::end(bucket));
     }
-    bucket_starts_.emplace_back(static_cast<index_value_type>(data_.size()));
+    bucket_starts_.emplace_back(to_index<index_value_type>(data_.size()));
   }
 
   bucket add_back_sized(std::size_t const bucket_size) {
     if (bucket_starts_.empty()) {
       bucket_starts_.emplace_back(index_value_type{0U});
     }
-    data_.resize(data_.size() + bucket_size);
-    bucket_starts_.emplace_back(static_cast<index_value_type>(data_.size()));
+    auto const end = to_index<index_value_type>(data_.size(), bucket_size);
+    data_.resize(
+        to_index<typename DataVec::size_type>(data_.size(), bucket_size));
+    bucket_starts_.emplace_back(end);
     return at(Key{size() - 1U});
   }
 
@@ -423,7 +428,7 @@ struct basic_vecvec {
       bucket_starts_.emplace_back(index_value_type{0U});
     }
     bucket_starts_.emplace_back(
-        static_cast<index_value_type>(data_.size() + x.size()));
+        to_index<index_value_type>(data_.size(), x.size()));
     data_.insert(std::end(data_),  //
                  std::make_move_iterator(std::begin(x)),
                  std::make_move_iterator(std::end(x)));
@@ -440,7 +445,7 @@ struct basic_vecvec {
     bucket_starts_.resize(
         static_cast<typename IndexVec::size_type>(new_size + 1U));
     for (auto i = old_size; i < new_size + 1U; ++i) {
-      bucket_starts_[i] = data_.size();
+      bucket_starts_[i] = to_index<index_value_type>(data_.size());
     }
     auto const data_size = static_cast<typename DataVec::size_type>(
         to_idx(*(std::end(bucket_starts_) - 1)));

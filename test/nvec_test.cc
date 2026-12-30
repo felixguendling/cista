@@ -318,3 +318,13 @@ TEST_CASE("nvec negative iterator distance") {
   CHECK(const_bucket.end() - const_bucket.begin() == 2);
   CHECK(const_bucket.begin() - const_bucket.end() == -2);
 }
+
+// The index has 16 bit numbers here: up to 65535 entries.
+TEST_CASE("nvec more entries than the index type can count") {
+  using buckets = std::vector<std::vector<int>>;
+  auto v = cista::raw::nvec<std::uint16_t, int, 2U>{};
+  v.emplace_back(buckets{std::vector<int>(65535U, 7)});
+  CHECK(v[0U][0U].size() == 65535U);
+  CHECK_THROWS(v.emplace_back(buckets{{1}}));
+  CHECK(v[0U][0U].size() == 65535U);
+}

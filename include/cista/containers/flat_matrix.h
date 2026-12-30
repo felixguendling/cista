@@ -2,6 +2,7 @@
 
 #include <cinttypes>
 
+#include "cista/checked_arithmetic.h"
 #include "cista/containers/vector.h"
 
 namespace cista {
@@ -94,9 +95,9 @@ struct base_flat_matrix {
   }
 
   void resize(size_type const n_rows, size_t const n_columns) {
+    entries_.resize(checked_multiplication(n_rows, n_columns));
     n_rows_ = n_rows;
-    n_columns_ = n_columns;
-    entries_.resize(n_rows * n_columns);
+    n_columns_ = static_cast<size_type>(n_columns);
   }
 
   void reset(value_type const& t) {
@@ -121,7 +122,7 @@ inline flat_matrix<T> make_flat_matrix(std::uint32_t const n_rows,
                                        std::uint32_t const n_columns,
                                        T const& init = T{}) {
   auto v = vector<T>{};
-  v.resize(n_rows * n_columns, init);
+  v.resize(checked_multiplication(n_rows, n_columns), init);
   return {n_rows, n_columns, std::move(v)};
 }
 
@@ -137,7 +138,7 @@ inline flat_matrix<T> make_flat_matrix(std::uint32_t const n_rows,
                                        std::uint32_t const n_columns,
                                        T const& init = T{}) {
   auto v = vector<T>{};
-  v.resize(n_rows * n_columns, init);
+  v.resize(checked_multiplication(n_rows, n_columns), init);
   return {n_rows, n_columns, std::move(v)};
 }
 
