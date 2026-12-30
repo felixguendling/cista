@@ -131,3 +131,18 @@ TEST_CASE("file move assignment closes the old file") {
   CHECK(file{B, "r"}.size() == 3U);
   CHECK(std::remove(B) == 0);
 }
+
+// Every write to /dev/full fails like on a full disk. The few bytes of this
+// value are only collected in memory first (by the C library). So the error
+// occurs when they are written to the file at the end.
+#ifdef __linux__
+TEST_CASE("file save to a full disk") {
+  struct test {
+    int a_ = 1;
+    int b_ = 2;
+  } t;
+
+  auto f = file{"/dev/full", "w+"};
+  CHECK_THROWS(cista::serialize(f, t));
+}
+#endif

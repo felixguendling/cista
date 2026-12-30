@@ -194,6 +194,8 @@ struct file {
     return offset;
   }
 
+  void flush() {}
+
   HANDLE f_{nullptr};
   std::size_t size_{0U};
 };
@@ -305,6 +307,8 @@ struct file {
     size_ = curr_offset + size;
     return static_cast<offset_t>(curr_offset);
   }
+
+  void flush() { verify(std::fflush(f_) == 0, "flush error"); }
 
   FILE* f_{nullptr};
   std::size_t size_{0U};

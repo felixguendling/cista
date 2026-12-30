@@ -629,6 +629,10 @@ void serialize(Target& t, T& value) {
         c.checksum(integrity_offset + static_cast<offset_t>(sizeof(hash_t)));
     c.write(integrity_offset, convert_endian<Mode>(csum));
   }
+
+  if constexpr (std::is_same_v<Target, file>) {
+    t.flush();
+  }
 }
 
 template <mode const Mode = mode::NONE, typename T>
