@@ -844,6 +844,11 @@ void recurse(Ctx& c, T* el, Fn&& fn) {
     CISTA_UNUSED_PARAM(fn)
     follow_ptr(c, *el);
   } else {
+    static_assert(std::is_scalar_v<Type> || std::is_union_v<Type> ||
+                      is_strong_v<Type> || detail::is_owner<Type>::value ||
+                      !std::is_base_of_v<deserialization_context<Ctx::MODE>,
+                                         std::remove_const_t<Ctx>>,
+                  "Please implement custom deserializer");
     CISTA_UNUSED_PARAM(c)
     CISTA_UNUSED_PARAM(el)
     CISTA_UNUSED_PARAM(fn)
@@ -1293,12 +1298,18 @@ void convert_endian_and_ptr(Ctx const& c,
   c.convert_endian(*reinterpret_cast<typename Dur::rep*>(el));
 }
 
+template <typename Ctx, typename Clock, typename Dur, typename Fn>
+void recurse(Ctx&, std::chrono::time_point<Clock, Dur>*, Fn&&) {}
+
 // --- DURATION ---
 template <typename Ctx, typename Rep, typename Period>
 void convert_endian_and_ptr(Ctx const& c,
                             std::chrono::duration<Rep, Period>* el) {
   c.convert_endian(*reinterpret_cast<Rep*>(el));
 }
+
+template <typename Ctx, typename Rep, typename Period, typename Fn>
+void recurse(Ctx&, std::chrono::duration<Rep, Period>*, Fn&&) {}
 
 template <typename Ctx, typename Tasks>
 void run_tasks(Ctx const& c, Tasks& tasks) {
