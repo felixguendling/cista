@@ -159,7 +159,7 @@ template <typename T, typename Tag>
 struct is_strong<strong<T, Tag>> : std::true_type {};
 
 template <typename T>
-constexpr auto const is_strong_v = is_strong<T>::value;
+inline constexpr auto const is_strong_v = is_strong<T>::value;
 
 template <typename T, typename Tag>
 CISTA_GPU_COMPAT inline constexpr typename strong<T, Tag>::value_t to_idx(
