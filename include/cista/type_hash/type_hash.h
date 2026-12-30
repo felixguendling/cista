@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <complex>
 #include <map>
 
 #include "cista/containers.h"
@@ -44,6 +45,13 @@ hash_t type_hash(std::pair<A, B> const&, hash_t h,
   h = type_hash(A{}, h, done);
   h = type_hash(B{}, h, done);
   return hash_combine(h, hash("pair"));
+}
+
+template <typename T>
+hash_t type_hash(std::complex<T> const&, hash_t h,
+                 std::map<hash_t, unsigned>& done) noexcept {
+  h = hash_combine(h, hash("complex"));
+  return type_hash(T{}, h, done);
 }
 
 template <typename T, std::size_t Size>

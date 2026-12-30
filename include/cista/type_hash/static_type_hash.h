@@ -1,5 +1,7 @@
 #pragma once
 
+#include <complex>
+
 #include "cista/containers.h"
 #include "cista/decay.h"
 #include "cista/hash.h"
@@ -151,6 +153,13 @@ constexpr auto static_type_hash(std::pair<A, B> const*,
   h = static_type_hash(null<A>(), h);
   h = static_type_hash(null<B>(), h);
   return h;
+}
+
+template <typename T, std::size_t NMaxTypes>
+constexpr auto static_type_hash(std::complex<T> const*,
+                                hash_data<NMaxTypes> h) noexcept {
+  h = h.combine(hash("complex"));
+  return static_type_hash(null<T>(), h);
 }
 
 template <typename Clock, typename Duration, std::size_t NMaxTypes>

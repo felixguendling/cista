@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <complex>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -174,6 +175,17 @@ struct hashing<std::pair<T1, T2>> {
     hash_t h = seed;
     h = hashing<T1>{}(el.first, h);
     h = hashing<T2>{}(el.second, h);
+    return h;
+  }
+};
+
+template <typename T>
+struct hashing<std::complex<T>> {
+  constexpr hash_t operator()(std::complex<T> const& el,
+                              hash_t const seed = BASE_HASH) const noexcept {
+    hash_t h = seed;
+    h = hashing<T>{}(el.real(), h);
+    h = hashing<T>{}(el.imag(), h);
     return h;
   }
 };

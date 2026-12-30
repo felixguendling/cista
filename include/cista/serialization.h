@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <complex>
 #include <limits>
 #include <map>
 #include <numeric>
@@ -484,6 +485,21 @@ void serialize(Ctx& c, basic_bitvec<Vec, Key> const* origin,
   using Type = basic_bitvec<Vec, Key>;
   serialize_members(c, origin, pos, &origin->blocks_);
   c.write(pos + cista_member_offset(Type, size_), origin->size_);
+}
+
+template <typename Ctx, typename T>
+void serialize(Ctx& c, std::complex<T> const* origin, offset_t const pos) {
+  static_assert(sizeof(std::complex<T>) == 2U * sizeof(T));
+  if constexpr (endian_conversion_necessary<Ctx::MODE>()) {
+    auto const real = origin->real();
+    auto const imag = origin->imag();
+    serialize(c, &real, pos);
+    serialize(c, &imag, pos + static_cast<offset_t>(sizeof(T)));
+  } else {
+    CISTA_UNUSED_PARAM(c)
+    CISTA_UNUSED_PARAM(origin)
+    CISTA_UNUSED_PARAM(pos)
+  }
 }
 
 template <typename Ctx, std::size_t Size>
@@ -1285,6 +1301,20 @@ template <typename Ctx, typename Rep, typename Period>
 void convert_endian_and_ptr(Ctx const& c,
                             std::chrono::duration<Rep, Period>* el) {
   c.convert_endian(*reinterpret_cast<Rep*>(el));
+}
+
+// --- COMPLEX<T> ---
+template <typename Ctx, typename T>
+void convert_endian_and_ptr(Ctx const& c, std::complex<T>* el) {
+  static_assert(sizeof(std::complex<T>) == 2U * sizeof(T));
+  if constexpr (std::numeric_limits<T>::is_integer) {
+    auto* vals = reinterpret_cast<T*>(el);
+    c.convert_endian(vals[0]);
+    c.convert_endian(vals[1]);
+  } else {
+    CISTA_UNUSED_PARAM(c)
+    CISTA_UNUSED_PARAM(el)
+  }
 }
 
 template <typename Ctx, typename Tasks>
