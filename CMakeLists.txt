@@ -43,7 +43,7 @@ if ("${CMAKE_CXX_COMPILER_ID}" STREQUAL "Clang" OR
      -Werror
   )
 elseif("${CMAKE_CXX_COMPILER_ID}" STREQUAL "GNU")
-  set(cista-compile-flags -Wall -Wextra)
+  set(cista-compile-flags -Wall -Wextra -Wno-deprecated-declarations)
 elseif (MSVC)
   # Every template instantiation gets its own section. golden_test.cc has more
   # of them than the default object file format can hold (error C1128).

@@ -1,11 +1,14 @@
+#include <cstdint>
 #include <algorithm>
 #include <array>
 #include <filesystem>
+#include <list>
 #include <memory>
 #include <random>
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "doctest.h"
@@ -296,6 +299,60 @@ TEST_CASE("paged_vecvec vector") {
   CHECK_EQ("worldx", d[key{1}].view());
   CHECK_EQ("testx", d[key{2}].view());
 }
+TEST_CASE("vecvec resize to fewer buckets removes their data") {
+  auto v = cista::raw::vecvec<unsigned, int>{};
+  v.emplace_back({1, 2});
+  v.emplace_back({3, 4});
+
+  v.resize(1U);
+  CHECK(v.size() == 1U);
+  CHECK(v.data_.size() == 2U);
+
+  v.emplace_back({5});
+  REQUIRE(v.size() == 2U);
+  CHECK(v[0U] == cista::raw::make_vecvec<unsigned>(
+                     std::vector<std::vector<int>>{{1, 2}})[0U]);
+  REQUIRE(v[1U].size() == 1U);
+  CHECK(*v[1U].begin() == 5);
+
+  v.resize(4U);
+  CHECK(v.size() == 4U);
+  CHECK(v[1U].size() == 1U);
+  CHECK(v[2U].empty());
+  CHECK(v[3U].empty());
+
+  v.resize(0U);
+  CHECK(v.size() == 0U);
+  CHECK(v.data_.empty());
+}
+
+TEST_CASE("vecvec resize without default constructor") {
+  struct value {
+    explicit value(int const x) : x_{x} {}
+    int x_;
+  };
+  auto v = cista::raw::vecvec<unsigned, value>{};
+  v.emplace_back({value{1}, value{2}});
+  v.emplace_back({value{3}});
+  v.resize(1U);
+  v.resize(2U);
+  CHECK(v.data_.size() == 2U);
+  CHECK(v[0U].size() == 2U);
+  CHECK(v[1U].empty());
+}
+
+TEST_CASE("vecvec at checks the number of buckets") {
+  auto v = cista::raw::vecvec<unsigned, int>{};
+  CHECK_THROWS(v.at(0U));
+
+  v.emplace_back({1, 2});
+  auto const& c = v;
+  CHECK(v.at(0U).size() == 2U);
+  CHECK(c.at(0U).size() == 2U);
+  CHECK_THROWS(v.at(1U));
+  CHECK_THROWS(c.at(1U));
+}
+
 TEST_CASE("make_vecvec") {
   using key = cista::strong<unsigned, struct x_>;
   using expected_t = std::vector<std::vector<int>>;
@@ -387,4 +444,172 @@ TEST_CASE("paged_vecvec buckets compare contents, iterators positions") {
 
   auto const empty = cista::paged_vecvec<idx_t, data_t, key>{};
   CHECK(empty.begin() == empty.end());
+}
+
+// The strings are longer than the small string buffer: moving them out would
+// leave empty strings in the source.
+TEST_CASE("vecvec emplace_back only moves from temporary containers") {
+  using vecvec_t = cista::raw::vecvec<unsigned, std::string>;
+  auto const a = std::string(40U, 'a');
+  auto const b = std::string(50U, 'b');
+
+  // An lvalue is copied.
+  auto src = std::vector<std::string>{a, b};
+  auto v = vecvec_t{};
+  v.emplace_back(src);
+  CHECK(src == std::vector<std::string>{a, b});
+  CHECK(v[0U].at(0U) == a);
+  CHECK(v[0U].at(1U) == b);
+
+  // v[0U] is a temporary, but only a view: the strings still belong to v.
+  auto copy = vecvec_t{};
+  copy.emplace_back(v[0U]);
+  CHECK(v[0U].at(0U) == a);
+  CHECK(v[0U].at(1U) == b);
+  CHECK(copy[0U].at(1U) == b);
+
+  // Strings of an expiring container are moved: the characters stay where they
+  // are.
+  auto const* chars = src[1U].data();
+  v.emplace_back(std::move(src));
+  CHECK(v[1U].at(1U) == b);
+  CHECK(v[1U].at(1U).data() == chars);
+}
+
+// The four values fill the memory of the data vector exactly, so that adding
+// the bucket again has to move the values that are being copied.
+TEST_CASE("vecvec emplace_back of an own bucket") {
+  auto v = cista::raw::vecvec<unsigned, unsigned>{};
+  v.emplace_back(std::vector<unsigned>{1U, 2U, 3U, 4U});
+
+  auto const& c = v;
+  v.emplace_back(v[0U]);
+  v.emplace_back(c[1U]);
+
+  CHECK(v.size() == 3U);
+  for (auto i = 0U; i != 3U; ++i) {
+    CHECK(std::vector<unsigned>(v[i].begin(), v[i].end()) ==
+          std::vector<unsigned>{1U, 2U, 3U, 4U});
+  }
+}
+
+// Pages of two, four, ... entries: push_back of an entry of the bucket itself
+// has to move the bucket to a bigger page while the entry is being read. The
+// old page is reused for the free list, which overwrites its first bytes.
+TEST_CASE("paged_vecvec bucket push_back of an own element") {
+  using data_t = cista::paged<cista::raw::vector<unsigned>>;
+  using idx_t = cista::raw::vector<data_t::page_t>;
+  auto v = cista::paged_vecvec<idx_t, data_t, unsigned>{};
+  v.emplace_back(std::vector<unsigned>{7U, 8U});
+
+  for (auto i = 0U; i != 100U; ++i) {
+    v[0U].push_back(v[0U][0U]);
+  }
+
+  CHECK(v[0U].size() == 102U);
+  CHECK(v[0U][1U] == 8U);
+  CHECK(std::count(v[0U].begin(), v[0U].end(), 7U) == 101);
+}
+
+// insert returns the position of the new element, not the one behind it.
+TEST_CASE("paged_vecvec bucket insert returns the inserted element") {
+  using data_t = cista::paged<cista::raw::vector<unsigned>>;
+  using idx_t = cista::raw::vector<data_t::page_t>;
+  auto v = cista::paged_vecvec<idx_t, data_t, unsigned>{};
+  v.emplace_back(std::vector<unsigned>{1U, 2U, 3U});
+
+  auto bucket = v[0U];
+
+  // In the middle: 1 9 2 3
+  auto it = bucket.insert(bucket.begin() + 1, 9U);
+  CHECK(std::distance(bucket.begin(), it) == 1);
+  CHECK(*it == 9U);
+
+  // At the front: 8 1 9 2 3
+  it = bucket.insert(bucket.begin(), 8U);
+  CHECK(it == bucket.begin());
+  CHECK(*it == 8U);
+
+  // At the end: 8 1 9 2 3 7
+  it = bucket.insert(bucket.end(), 7U);
+  CHECK(std::distance(bucket.begin(), it) == 5);
+  CHECK(*it == 7U);
+
+  CHECK(std::vector<unsigned>(bucket.begin(), bucket.end()) ==
+        std::vector<unsigned>{8U, 1U, 9U, 2U, 3U, 7U});
+}
+
+// 16 bit page sizes (default), pages hold up to 32768 elements.
+using paged_uint = cista::paged<cista::raw::vector<std::uint32_t>>;
+using paged_uint_vecvec =
+    cista::paged_vecvec<cista::raw::vector<paged_uint::page_t>, paged_uint,
+                        unsigned>;
+
+// 70000 elements don't fit into the 16 bit size of a page: this has to be an
+// error. A page for 70000 - 65536 = 4464 elements would overflow.
+TEST_CASE("paged_vecvec bucket too large") {
+  auto const max = std::vector<std::uint32_t>(32768U, 1U);
+  auto const too_large = std::vector<std::uint32_t>(32769U, 2U);
+  auto const overflow = std::vector<std::uint32_t>(70000U, 3U);
+
+  auto v = paged_uint_vecvec{};
+  v.emplace_back(max);
+  CHECK_THROWS(v.emplace_back(too_large));
+  CHECK_THROWS(v.emplace_back(overflow));
+  CHECK_THROWS(v.insert(0U, overflow));
+
+  // The first bucket is still the only one and complete.
+  CHECK(v.size() == 1U);
+  CHECK(v[0U].size() == 32768U);
+  CHECK(v[0U].back() == 1U);
+}
+
+// The elements have to be converted one by one if the source has another
+// element type (16 bit) or doesn't store them next to each other (list, set).
+TEST_CASE("paged_vecvec bucket from other containers") {
+  auto v = paged_uint_vecvec{};
+  v.emplace_back(std::vector<std::uint16_t>{1U, 2U, 3U});
+  v.emplace_back(std::list<std::uint32_t>{4U, 5U, 6U});
+  v.insert(0U, std::set<std::uint32_t>{9U, 8U, 7U});
+  v.emplace_back(std::vector<std::uint32_t>{});
+
+  auto const bucket = [&](unsigned const i) {
+    return std::vector<std::uint32_t>(v[i].begin(), v[i].end());
+  };
+  CHECK(v.size() == 4U);
+  CHECK(bucket(0U) == std::vector<std::uint32_t>{7U, 8U, 9U});
+  CHECK(bucket(1U) == std::vector<std::uint32_t>{1U, 2U, 3U});
+  CHECK(bucket(2U) == std::vector<std::uint32_t>{4U, 5U, 6U});
+  CHECK(bucket(3U).empty());
+}
+
+// 5 buckets: the distance is 5 from begin to end and -5 from end to begin (not
+// 2^32 - 5, the difference of the unsigned positions).
+template <typename Vec>
+void check_distance(Vec& v) {
+  for (auto i = 0U; i != 5U; ++i) {
+    v.emplace_back(std::vector<std::uint32_t>{i});
+  }
+  auto const& c = v;
+  CHECK(v.end() - v.begin() == 5);
+  CHECK(v.begin() - v.end() == -5);
+  CHECK(c.end() - c.begin() == 5);
+  CHECK(c.begin() - c.end() == -5);
+}
+
+TEST_CASE("vecvec and paged_vecvec negative iterator distance") {
+  using key = cista::strong<unsigned, struct x_>;
+
+  auto v = cista::raw::vecvec<unsigned, std::uint32_t>{};
+  check_distance(v);
+
+  auto s = cista::raw::vecvec<key, std::uint32_t>{};
+  check_distance(s);
+
+  auto p = paged_uint_vecvec{};
+  check_distance(p);
+
+  auto ps = cista::paged_vecvec<cista::raw::vector<paged_uint::page_t>,
+                                paged_uint, key>{};
+  check_distance(ps);
 }

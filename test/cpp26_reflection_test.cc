@@ -2878,7 +2878,7 @@ TEST_CASE("reflection: the second pass of DEEP_CHECK") {
       cista::deep_check_context<cista::mode::SERIALIZE_BIG_ENDIAN |
                                 cista::mode::DEEP_CHECK |
                                 cista::mode::_PHASE_II>;
-  using numbers = data::array<std::int32_t, 4U>;
+  using numbers [[maybe_unused]] = data::array<std::int32_t, 4U>;
   static_assert(needs_second_pass_v<big_endian_t, reach::no_ptr>);
   static_assert(needs_second_pass_v<ctx_t, cista::raw::vector<int>>);
   static_assert(needs_second_pass_v<ctx_t, cista::raw::string>);

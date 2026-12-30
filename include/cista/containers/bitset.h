@@ -12,6 +12,7 @@
 
 #include "cista/bit_counting.h"
 #include "cista/containers/array.h"
+#include "cista/hash.h"
 
 namespace cista {
 
@@ -105,6 +106,14 @@ struct bitset {
     } else {
       return blocks_[num_blocks - 1U];
     }
+  }
+
+  hash_t hash(hash_t const seed) const noexcept {
+    auto h = hash_combine(seed, ITERABLE_HASH);
+    for (std::size_t i = 0U; i != num_blocks - 1U; ++i) {
+      h = hash_combine(h, blocks_[i]);
+    }
+    return hash_combine(h, sanitized_last_block());
   }
 
   template <typename Fn>

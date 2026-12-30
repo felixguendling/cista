@@ -14,6 +14,7 @@
 #include "cista/atomic.h"
 #include "cista/bit_counting.h"
 #include "cista/containers/vector.h"
+#include "cista/hash.h"
 #include "cista/strong.h"
 
 namespace cista {
@@ -270,6 +271,17 @@ struct basic_bitvec {
     }
   }
 
+  hash_t hash(hash_t const seed) const noexcept {
+    auto h = hash_combine(seed, ITERABLE_HASH);
+    if (empty()) {
+      return h;
+    }
+    for (auto i = size_type{0U}; i != blocks_.size() - 1; ++i) {
+      h = hash_combine(h, blocks_[i]);
+    }
+    return hash_combine(h, sanitized_last_block());
+  }
+
   std::string str() const {
     auto s = std::string(size_, '0');
     for_each_set_bit([&](Key const i) {
@@ -491,6 +503,10 @@ struct basic_bitvec {
 
   friend std::ostream& operator<<(std::ostream& out, basic_bitvec const& b) {
     return out << b.str();
+  }
+
+  bool cista_is_consistent() const {
+    return blocks_.size() == num_blocks(size_);
   }
 
   size_type size_{0U};

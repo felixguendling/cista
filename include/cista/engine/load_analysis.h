@@ -83,15 +83,9 @@ consteval bool des_container_verbatim() {
 }
 
 // True if Cista's own functions load T, and so check the memory of everything
-// that its recurse visits. In the first pass, the target of a unique_ptr is not
-// checked by the unique_ptr but by the hooks of its pointer member, which the
-// user may have replaced.
+// that its recurse visits.
 template <typename Ctx, typename T>
 inline constexpr bool checks_children_v = is_known_deserialize_v<Ctx, T>;
-template <typename Ctx, typename T, typename Ptr>
-inline constexpr bool checks_children_v<Ctx, basic_unique_ptr<T, Ptr>> =
-    is_known_deserialize_v<Ctx, basic_unique_ptr<T, Ptr>> &&
-    is_known_deserialize_v<Ctx, Ptr>;
 
 template <typename Ctx, typename T>
 inline constexpr bool has_user_load_hooks_v = !checks_children_v<Ctx, T>;
@@ -203,6 +197,10 @@ consteval bool des_verbatim() {
     return des_container_verbatim<Ctx, T>();
   } else if constexpr (des_enum_type_checks_v<Ctx, T>) {
     return false;
+  } else if constexpr (std::is_same_v<T, bool>) {
+    return !checks_values_v<Ctx>;  // only 0 and 1 are valid
+  } else if constexpr (checks_values_v<Ctx> && has_consistency_check_v<T>) {
+    return false;
   } else if constexpr (is_indexed_v<T>) {
     return des_verbatim_v<Ctx, typename T::value_type>;
   } else if constexpr (std::is_pointer_v<T> || is_pointer_v<T>) {
@@ -253,7 +251,7 @@ consteval bool des_verbatim() {
 // container can point to memory that another object uses, too: then these
 // writes change that object after its own checks. Only a second pass finds
 // that. Until then, nothing may rely on an earlier check except for the code
-// that directly follows it.
+// that directly follows it, and cista_is_consistent() is not called.
 consteval bool conversions_may_overwrite(std::meta::info const is_known,
                                          std::meta::info const ctx,
                                          std::meta::info const t,
@@ -266,30 +264,20 @@ consteval bool conversions_may_overwrite(std::meta::info const is_known,
     return is_unknown(k) || std::meta::is_pointer_type(x) ||
            (k == node_kind::nested && meta_bool(^^has_raw_block_pointer_v, x));
   };
-  constexpr auto const points_to_block = [](node_kind const k,
-                                            std::meta::info const x) {
-    return is_unknown(k) ||
-           (k == node_kind::nested && meta_bool(^^points_to_block_v, x));
+  constexpr auto const needs_final_state = [](node_kind const k,
+                                              std::meta::info const x) {
+    return is_unknown(k) || (k == node_kind::nested &&
+                             (meta_bool(^^points_to_block_v, x) ||
+                              meta_bool(^^has_consistency_check_v, x)));
   };
   return (converts_numbers || reaches(writes_raw_pointer)) &&
-         reaches(points_to_block);
+         reaches(needs_final_state);
 }
 
 template <typename Ctx, typename T>
 inline constexpr bool conversions_may_overwrite_v =
     conversions_may_overwrite(^^is_known_deserialize_v, ^^Ctx, ^^T,
                               endian_conversion_necessary<Ctx::MODE>());
-
-// The control bytes of a hash table lead from one entry to the next: true if
-// the conversion of an entry could change them.
-template <typename Ctx, typename T>
-inline constexpr bool entries_may_change_table_v = false;
-template <typename Ctx, typename T, template <typename> typename Ptr,
-          typename GetKey, typename GetValue, typename Hash, typename Eq>
-inline constexpr bool entries_may_change_table_v<
-    Ctx, hash_storage<T, Ptr, GetKey, GetValue, Hash, Eq>> =
-    is_mode_disabled(Ctx::MODE, mode::_PHASE_II) &&
-    conversions_may_overwrite_v<Ctx, T>;
 
 // True if the check_ptr of T and Cista's check_state for T cover everything
 // that T's recurse visits: members and elements lie in checked memory then,
@@ -304,8 +292,6 @@ consteval bool des_children_checked() {
     return true;
   } else if constexpr (has_cista_members_v<T>) {
     return false;
-  } else if constexpr (entries_may_change_table_v<Ctx, T>) {
-    return false;  // the next entry can be anywhere
   } else {
     return checks_children_v<Ctx, T>;
   }
@@ -327,15 +313,17 @@ inline constexpr bool converts_own_fields_v =
       convert_own_fields(c, el, object_checked{});
     };
 
-// The second pass of DEEP_CHECK follows non-owning pointers, and finds objects
-// that the first pass has changed after their checks. It has nothing to do if
+// The second pass finds objects that the first pass has changed after their
+// checks, and with DEEP_CHECK it follows non-owning pointers. It has nothing to
+// do if
 // neither is possible and no user overload could do something else.
 template <typename Ctx, typename T>
 inline constexpr bool needs_second_pass_v =
 #if defined(CISTA_NO_PTR_ELISION)
     true;
 #else
-    may_reach_raw_ptr(^^is_known_deserialize_v, ^^Ctx, ^^T) ||
+    (is_mode_enabled(Ctx::MODE, mode::DEEP_CHECK) &&
+     may_reach_raw_ptr(^^is_known_deserialize_v, ^^Ctx, ^^T)) ||
     conversions_may_overwrite_v<Ctx, T>;
 #endif
 
@@ -365,5 +353,28 @@ template <typename Ctx, typename T>
 inline constexpr bool needs_second_pass_v = true;
 
 #endif
+
+// True if deserialize(c, el) for a T checks that *el lies in the buffer.
+//
+// The analyses leave this check out for every object whose parent covers it.
+// Without them, it is left out by type: for a type that deserialize itself
+// neither reads nor writes. (A function of the user that visits elements has to
+// check their memory, for example with c.check_ptr(ptr, size).)
+template <typename T>
+constexpr bool checks_object() {
+#if CISTA_HAS_REFLECTION
+  return true;
+#else
+  if constexpr (std::is_pointer_v<T> || std::is_same_v<T, bool>) {
+    return true;
+  } else {
+    return !std::is_scalar_v<T> && !is_strong_v<T> && !is_indexed_v<T> &&
+           !to_tuple_works_v<T>;
+  }
+#endif
+}
+
+template <typename T>
+inline constexpr bool checks_object_v = checks_object<T>();
 
 }  // namespace cista::detail

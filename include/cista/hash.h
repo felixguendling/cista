@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cinttypes>
+#include <cstring>
 #include <string_view>
 
 // 1 if hash() and hash_combine() work during constant evaluation.
@@ -153,5 +154,7 @@ constexpr std::uint64_t hash(T const& buf,
 }
 
 #endif
+
+constexpr auto const ITERABLE_HASH = hash_t{13000815972264588554ULL};
 
 }  // namespace cista

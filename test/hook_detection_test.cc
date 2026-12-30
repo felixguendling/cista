@@ -188,9 +188,13 @@ TEST_CASE_TEMPLATE(
   CHECK(l->range_.hi_ == 5);
   CHECK(l->ranges_[1].hi_ == 4);
   CHECK(l->items_[0].a_ == 11);
-  // Once per object and pass: the second pass of DEEP_CHECK does not convert.
+  // Once per object and pass. There is a second one with DEEP_CHECK, and after
+  // a first pass that has converted something. It does not convert.
   constexpr auto const passes =
-      cista::is_mode_enabled(MODE, cista::mode::DEEP_CHECK) ? 2 : 1;
+      cista::is_mode_enabled(MODE, cista::mode::DEEP_CHECK) ||
+              cista::endian_conversion_necessary<MODE>()
+          ? 2
+          : 1;
   CHECK(conv_calls == 3);
   CHECK(rec_calls == 3 * passes);
   CHECK(des_calls == 4 * passes);

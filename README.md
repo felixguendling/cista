@@ -64,7 +64,7 @@ Advanced example writing a hash map to a memory mapped file:
 ```cpp
 namespace data = cista::offset;
 constexpr auto const MODE =  // opt. versioning + check sum
-    cista::mode::WITH_VERSION | cista::mode::WITH_INTEGRITY;
+    cista::mode::WITH_STATIC_VERSION | cista::mode::WITH_INTEGRITY;
 
 struct pos { int x, y; };
 using pos_map =  // Automatic deduction of hash & equality
@@ -88,7 +88,7 @@ Advanced example showing support for non-aggregate types like derived classes or
 
 ```cpp
 namespace data = cista::offset;
-constexpr auto MODE = cista::mode::WITH_VERSION;
+constexpr auto MODE = cista::mode::WITH_STATIC_VERSION;
 
 struct parent {
   parent() = default;

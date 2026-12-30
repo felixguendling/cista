@@ -3,6 +3,7 @@
 #include <cassert>
 #include <cinttypes>
 #include <cstring>
+#include <functional>
 
 #include <ostream>
 #include <string>
@@ -84,6 +85,11 @@ struct generic_cstring {
 
   void set_owning(char const* str, msize_t const len) {
     assert(str != nullptr || len == 0U);
+    if (std::less<char const*>{}(str, data() + size()) &&
+        std::less<char const*>{}(data(), str + len)) {
+      move_from(generic_cstring{std::string_view{str, len}, owning});
+      return;
+    }
     reset();
     if (len == 0U) {
       return;
@@ -117,6 +123,9 @@ struct generic_cstring {
   }
 
   void move_from(generic_cstring&& s) noexcept {
+    if (&s == this) {
+      return;
+    }
     reset();
 
     if (s.is_short()) {
@@ -136,6 +145,9 @@ struct generic_cstring {
   }
 
   void copy_from(generic_cstring const& s) {
+    if (&s == this) {
+      return;
+    }
     reset();
     if (s.is_short()) {
       std::memcpy(static_cast<void*>(this), &s, sizeof(s));

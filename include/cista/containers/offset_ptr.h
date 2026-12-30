@@ -98,8 +98,17 @@ struct offset_ptr {
     return *this;
   }
 
-  offset_ptr operator++(int) const noexcept { return offset_ptr{get() + 1}; }
-  offset_ptr operator--(int) const noexcept { return offset_ptr{get() - 1}; }
+  offset_ptr operator++(int) noexcept {
+    auto const old = *this;
+    ++*this;
+    return old;
+  }
+
+  offset_ptr operator--(int) noexcept {
+    auto const old = *this;
+    --*this;
+    return old;
+  }
 
   alignas(sizeof(offset_t)) offset_t offset_{NULLPTR_OFFSET};
 };

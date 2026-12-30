@@ -344,7 +344,8 @@ struct basic_rtree {
           }
         }
       }
-      // Everything else depends on where the node is used: see check_nodes.
+      // Everything else depends on where the node is used: see
+      // cista_is_consistent.
       c.require(el->kind_ <= kind::kEndFreeList, "rtree node kind");
       if (el->kind_ == kind::kLeaf) {
         detail::deserialize_elements(c, el->data_.data(), el->n_entries());
@@ -743,60 +744,72 @@ struct basic_rtree {
     m_.free_list_ = node_id;
   }
 
-  /// Checks a loaded tree (whose members have been converted): afterwards,
-  /// searching and changing it only uses nodes and entries that exist.
-  template <typename Ctx>
-  void check_nodes(Ctx const& c) const {
+  /// Checks a loaded tree (whose members have been converted): if it returns
+  /// true, searching and changing the tree only uses nodes and entries that
+  /// exist.
+  bool cista_is_consistent() const {
     // No node is used twice. So there are no cycles, and no node of the tree is
     // free.
     auto visited = std::vector<bool>(nodes_.size(), false);
-    auto const visit = [&](node_idx_t const idx) -> node const& {
+    auto const visit = [&](node_idx_t const idx) -> node const* {
       auto const i = static_cast<std::size_t>(to_idx(idx));
-      c.require(i < visited.size(), "rtree node index");
-      c.require(!visited[i], "rtree node used twice");
+      if (i >= visited.size() || visited[i]) {
+        return nullptr;
+      }
       visited[i] = true;
-      return get_node(idx);
+      return &get_node(idx);
     };
 
     auto n_entries = std::uint64_t{0U};
     if (m_.root_ == node_idx_t::invalid()) {
-      c.require(m_.height_ == 0U, "rtree height");
-    } else {
-      // Every level of branches has a path hint.
-      c.require(m_.height_ != 0U && m_.height_ <= m_.path_hint_.size() + 1U,
-                "rtree height");
-      n_entries = check_subtree(c, visit, m_.root_,
-                                static_cast<std::uint32_t>(m_.height_));
+      if (m_.height_ != 0U) {
+        return false;
+      }
+    } else if (m_.height_ == 0U ||  // every level of branches has a path hint
+               m_.height_ > m_.path_hint_.size() + 1U ||
+               !is_valid_subtree(visit, m_.root_,
+                                 static_cast<std::uint32_t>(m_.height_),
+                                 n_entries)) {
+      return false;
     }
-    c.require(m_.count_ == n_entries, "rtree size");
+    if (m_.count_ != n_entries) {
+      return false;
+    }
 
     if (m_.free_list_ != node_idx_t::invalid()) {
-      auto const* n = &visit(m_.free_list_);
-      while (n->kind_ != kind::kEndFreeList) {
-        n = &visit(node_idx_t(n->count_));
+      auto const* n = visit(m_.free_list_);
+      while (n != nullptr && n->kind_ != kind::kEndFreeList) {
+        n = visit(node_idx_t(n->count_));
       }
+      return n != nullptr;
     }
+    return true;
   }
 
-  /// Returns the number of entries in the leaves.
-  template <typename Ctx, typename Visit>
-  std::uint64_t check_subtree(Ctx const& c, Visit const& visit,
-                              node_idx_t const idx,
-                              std::uint32_t const height) const {
-    auto const& n = visit(idx);
-    c.require(n.kind_ == (height == 1U ? kind::kLeaf : kind::kBranch),
-              "rtree node kind");
-    c.require(n.count_ <= MaxItems, "rtree node size");
-    if (n.kind_ == kind::kLeaf) {
-      return n.count_;
+  /// Adds the number of entries in the leaves to n_entries.
+  template <typename Visit>
+  bool is_valid_subtree(Visit const& visit, node_idx_t const idx,
+                        std::uint32_t const height,
+                        std::uint64_t& n_entries) const {
+    auto const* const n = visit(idx);
+    if (n == nullptr || n->count_ > MaxItems ||
+        n->kind_ != (height == 1U ? kind::kLeaf : kind::kBranch)) {
+      return false;
     }
-    // Inserting takes the first child if no other one is better.
-    c.require(n.count_ != 0U, "rtree branch without children");
-    auto sum = std::uint64_t{0U};
-    for (auto i = 0U; i != n.count_; ++i) {
-      sum += check_subtree(c, visit, n.children_[i], height - 1U);
+    if (n->kind_ == kind::kLeaf) {
+      n_entries += n->count_;
+      return true;
     }
-    return sum;
+    if (n->count_ == 0U) {
+      return false;  // inserting takes the first child if no other one is
+                     // better
+    }
+    for (auto i = 0U; i != n->count_; ++i) {
+      if (!is_valid_subtree(visit, n->children_[i], height - 1U, n_entries)) {
+        return false;
+      }
+    }
+    return true;
   }
 
   void write_meta(std::filesystem::path const& p) { write(p, m_); }

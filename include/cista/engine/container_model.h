@@ -30,6 +30,50 @@ struct is_verbatim_integer_vector<basic_vector<T, Ptr, Indexed, SizeType>, Mode>
                          (sizeof(T) == 1 ||
                           !endian_conversion_necessary<Mode>())> {};
 
+// True if a T owns memory: loading claims it, so that no two owners share it.
+template <typename T>
+struct is_owner : std::false_type {};
+
+template <typename T, template <typename> typename Ptr, bool Indexed,
+          typename SizeType>
+struct is_owner<basic_vector<T, Ptr, Indexed, SizeType>> : std::true_type {};
+
+template <typename Ptr>
+struct is_owner<generic_string<Ptr>> : std::true_type {};
+
+template <typename Ptr>
+struct is_owner<basic_string<Ptr>> : std::true_type {};
+
+template <typename Ptr>
+struct is_owner<basic_string_view<Ptr>> : std::true_type {};
+
+template <typename Ptr>
+struct is_owner<generic_cstring<Ptr>> : std::true_type {};
+
+template <typename Ptr>
+struct is_owner<basic_cstring<Ptr>> : std::true_type {};
+
+template <typename T, typename Ptr>
+struct is_owner<basic_unique_ptr<T, Ptr>> : std::true_type {};
+
+template <typename T, template <typename> typename Ptr, typename GetKey,
+          typename GetValue, typename Hash, typename Eq>
+struct is_owner<hash_storage<T, Ptr, GetKey, GetValue, Hash, Eq>>
+    : std::true_type {};
+
+// A type can have a function `bool cista_is_consistent() const`: loading calls
+// it after everything in the object has been converted and checked.
+template <typename T, typename = void>
+struct has_consistency_check : std::false_type {};
+
+template <typename T>
+struct has_consistency_check<
+    T, std::void_t<decltype(std::declval<T const&>().cista_is_consistent())>>
+    : std::true_type {};
+
+template <typename T>
+inline constexpr bool has_consistency_check_v = has_consistency_check<T>::value;
+
 #if CISTA_HAS_REFLECTION
 
 // True if the words of a T need no byte swap in this context. For numbers
@@ -97,6 +141,10 @@ template <std::size_t Size>
 struct container_model<bitset<Size>>
     : model_of<storage_kind::object,
                type_list<decltype(bitset<Size>::blocks_)>> {};
+template <typename Vec, typename Key>
+struct container_model<basic_bitvec<Vec, Key>>
+    : model_of<storage_kind::object, type_list<Vec>,
+               type_list<typename basic_bitvec<Vec, Key>::size_type>> {};
 template <typename Rep, typename Period>
 struct container_model<std::chrono::duration<Rep, Period>>
     : model_of<storage_kind::object, type_list<>, type_list<Rep>> {};

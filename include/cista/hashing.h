@@ -32,6 +32,14 @@ struct has_hash<T, std::void_t<decltype(std::declval<T>().hash())>>
     : std::true_type {};
 
 template <typename T, typename = void>
+struct has_seeded_hash : std::false_type {};
+
+template <typename T>
+struct has_seeded_hash<
+    T, std::void_t<decltype(std::declval<T>().hash(std::declval<hash_t>()))>>
+    : std::true_type {};
+
+template <typename T, typename = void>
 struct has_std_hash : std::false_type {};
 
 template <typename T>
@@ -55,6 +63,9 @@ constexpr hash_t hash_element(T const& el, hash_t const seed);
 
 template <typename T>
 inline constexpr bool has_hash_v = detail::has_hash<T>::value;
+
+template <typename T>
+inline constexpr bool has_seeded_hash_v = detail::has_seeded_hash<T>::value;
 
 template <typename T>
 inline constexpr bool has_std_hash_v = detail::has_std_hash<T>::value;
@@ -102,6 +113,8 @@ struct hashing {
     using Type = decay_t<T>;
     if constexpr (has_hash_v<Type>) {
       return hash_combine(el.hash(), seed);
+    } else if constexpr (has_seeded_hash_v<Type>) {
+      return el.hash(seed);
     } else if constexpr (is_pointer_v<Type>) {
       return hash_combine(seed, reinterpret_cast<intptr_t>(ptr_cast(el)));
     } else if constexpr (is_char_array_v<Type>) {
@@ -124,7 +137,7 @@ struct hashing {
     } else if constexpr (has_std_hash_v<Type>) {
       return hash_combine(std::hash<Type>()(el), seed);
     } else if constexpr (is_iterable_v<Type>) {
-      auto h = hash_combine(seed, 13000815972264588554ULL);
+      auto h = hash_combine(seed, ITERABLE_HASH);
       for (auto const& v : el) {
         h = detail::hash_element(v, h);
       }
@@ -160,7 +173,7 @@ constexpr hash_t hash_element(T const& el, hash_t const seed) {
     return n == 0U ? hash_combine(seed, 4103837467515670910ULL)
                    : hash(std::string_view{el, n}, seed);
   } else if constexpr (std::is_array_v<T>) {
-    auto h = hash_combine(seed, 13000815972264588554ULL);
+    auto h = hash_combine(seed, ITERABLE_HASH);
     for (auto const& v : el) {
       h = hash_element(v, h);
     }
@@ -192,7 +205,7 @@ template <typename T1, typename T2>
 struct hashing<std::pair<T1, T2>> {
   constexpr hash_t operator()(std::pair<T1, T2> const& el,
                               hash_t const seed = BASE_HASH) {
-    std::size_t h = seed;
+    hash_t h = seed;
     h = hashing<T1>{}(el.first, h);
     h = hashing<T2>{}(el.second, h);
     return h;
@@ -203,7 +216,7 @@ template <typename T1, typename T2>
 struct hashing<pair<T1, T2>> {
   constexpr hash_t operator()(pair<T1, T2> const& el,
                               hash_t const seed = BASE_HASH) {
-    std::size_t h = seed;
+    hash_t h = seed;
     h = hashing<T1>{}(el.first, h);
     h = hashing<T2>{}(el.second, h);
     return h;

@@ -1,14 +1,20 @@
+#include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
+#include <sstream>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "doctest.h"
 
 #ifdef SINGLE_HEADER
 #include "cista.h"
 #else
+#include "cista/containers/mmap_vec.h"
 #include "cista/mmap.h"
 #include "cista/targets/file.h"
 #endif
@@ -131,3 +137,163 @@ TEST_CASE("mmap destructor unmaps the whole mapping") {
   CHECK(std::remove(FILENAME) == 0);
 }
 #endif
+
+// Growing maps the file again, usually at another address. The added value is
+// an element of the vector itself, so it must be read before that happens.
+TEST_CASE("mmap_vec add an own element") {
+  constexpr auto const FILENAME = "mmap_vec_own_element.bin";
+
+  std::remove(FILENAME);
+  {
+    auto v = cista::mmap_vec<unsigned>{
+        cista::mmap{FILENAME, cista::mmap::protection::WRITE}};
+    v.push_back(7U);
+    v.push_back(8U);
+
+    // 2 + 3 * 5,000 elements: the mapping grows many times, also beyond a page.
+    for (auto i = 0U; i != 5000U; ++i) {
+      v.push_back(v[0U]);
+      v.emplace_back(v[0U]);
+      v.insert(v.end(), v[0U]);
+    }
+
+    CHECK(v.size() == 15002U);
+    CHECK(v[1U] == 8U);
+    auto n_sevens = 0U;
+    for (auto const x : v) {
+      n_sevens += x == 7U ? 1U : 0U;
+    }
+    CHECK(n_sevens == 15001U);
+  }
+  CHECK(std::remove(FILENAME) == 0);
+}
+
+// insert returns the position of the (first) new element, not the one behind.
+TEST_CASE("mmap_vec insert returns the inserted element") {
+  constexpr auto const FILENAME = "mmap_vec_insert.bin";
+
+  std::remove(FILENAME);
+  {
+    auto v = cista::mmap_vec<unsigned>{
+        cista::mmap{FILENAME, cista::mmap::protection::WRITE}};
+    v.push_back(1U);
+    v.push_back(2U);
+    v.push_back(3U);
+
+    // One element: 1 9 2 3
+    auto* it = v.insert(v.begin() + 1, 9U);
+    CHECK(std::distance(v.begin(), it) == 1);
+    CHECK(*it == 9U);
+
+    // Two elements from input iterators: 1 5 6 9 2 3
+    auto in = std::istringstream{"5 6"};
+    it = v.insert(v.begin() + 1, std::istream_iterator<unsigned>{in},
+                  std::istream_iterator<unsigned>{});
+    CHECK(std::distance(v.begin(), it) == 1);
+    CHECK(*it == 5U);
+
+    CHECK(std::vector<unsigned>(v.begin(), v.end()) ==
+          std::vector<unsigned>{1U, 5U, 6U, 9U, 2U, 3U});
+  }
+  CHECK(std::remove(FILENAME) == 0);
+}
+
+// reserve only prepares memory. The file must contain the used elements when
+// the vector is closed, not the reserved ones.
+TEST_CASE("mmap_vec reserve does not change the size of the file") {
+  constexpr auto const FILENAME = "mmap_vec_reserve.bin";
+
+  std::remove(FILENAME);
+  {
+    auto v = cista::mmap_vec<unsigned>{
+        cista::mmap{FILENAME, cista::mmap::protection::WRITE}};
+    v.push_back(7U);
+    v.push_back(8U);
+
+    // More than a page, so that the file is mapped again.
+    v.reserve(5000U);
+    CHECK(v.size() == 2U);
+
+    // Reserving less than the size must not remove elements.
+    v.reserve(1U);
+    CHECK(v.size() == 2U);
+  }
+  CHECK(cista::file{FILENAME, "r"}.size() == 2U * sizeof(unsigned));
+
+  // Elements added after reserve, in all possible ways, are in the file, too.
+  {
+    auto v = cista::mmap_vec<unsigned>{
+        cista::mmap{FILENAME, cista::mmap::protection::MODIFY}};
+    CHECK(v.size() == 2U);
+    v.reserve(5000U);
+    v.push_back(9U);
+    v.emplace_back(10U);
+    v.insert(v.end(), 11U);
+    auto const more = std::vector<unsigned>{12U, 13U};
+    v.insert(v.end(), more.begin(), more.end());
+    auto in = std::istringstream{"14 15"};
+    v.insert(v.end(), std::istream_iterator<unsigned>{in},
+             std::istream_iterator<unsigned>{});
+  }
+  {
+    auto const v = cista::mmap_vec<unsigned>{
+        cista::mmap{FILENAME, cista::mmap::protection::READ}};
+    CHECK(std::vector<unsigned>(v.begin(), v.end()) ==
+          std::vector<unsigned>{7U, 8U, 9U, 10U, 11U, 12U, 13U, 14U, 15U});
+  }
+  CHECK(std::remove(FILENAME) == 0);
+}
+
+// The mapping has a size of 8 bytes (next power of two), 5 are used. The
+// assignment has to close the old file: its size is 5 afterwards and it can be
+// removed (Windows: only if it is not open anymore).
+TEST_CASE("mmap move assignment closes the old file") {
+  constexpr auto const A = "mmap_move_assign_a.bin";
+  constexpr auto const B = "mmap_move_assign_b.bin";
+
+  {
+    auto a = cista::mmap{A, cista::mmap::protection::WRITE};
+    a.resize(5U);
+    std::memcpy(a.data(), "aaaaa", 5U);
+
+    auto b = cista::mmap{B, cista::mmap::protection::WRITE};
+    b.resize(3U);
+    std::memcpy(b.data(), "bbb", 3U);
+
+    a = std::move(b);
+    CHECK(std::filesystem::file_size(A) == 5U);
+    CHECK(std::remove(A) == 0);
+    CHECK(a.view() == "bbb");
+
+    // Moving a mapping to itself keeps it.
+    auto& same = a;
+    a = std::move(same);
+    CHECK(a.view() == "bbb");
+  }
+
+  CHECK(std::filesystem::file_size(B) == 3U);
+  CHECK(std::remove(B) == 0);
+}
+
+// The same with the vector that uses the mapping.
+TEST_CASE("mmap_vec move assignment closes the old file") {
+  constexpr auto const A = "mmap_vec_move_assign_a.bin";
+  constexpr auto const B = "mmap_vec_move_assign_b.bin";
+
+  {
+    auto a = cista::mmap_vec<std::uint32_t>{cista::mmap{A}};
+    for (auto const x : {1U, 2U, 3U}) {
+      a.push_back(x);
+    }
+
+    a = cista::mmap_vec<std::uint32_t>{cista::mmap{B}};
+    CHECK(std::filesystem::file_size(A) == 3U * sizeof(std::uint32_t));
+    a.push_back(4U);
+    CHECK(a.size() == 1U);
+    CHECK(a[0U] == 4U);
+  }
+
+  CHECK(std::filesystem::file_size(B) == sizeof(std::uint32_t));
+  CHECK(std::remove(A) == 0);
+  CHECK(std::remove(B) == 0);
+}

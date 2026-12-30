@@ -17,6 +17,7 @@
 
 #include <cstdlib>
 #include <string>
+#include <utility>
 
 #include "cista/next_power_of_2.h"
 #include "cista/targets/file.h"
@@ -63,8 +64,11 @@ struct mmap {
                                        : file{path, fopen_mode(prot)}},
         prot_{prot},
         size_{f_.size()},
-        used_size_{f_.size()},
-        addr_{size_ == 0U ? nullptr : map()} {}
+        used_size_{f_.size()} {
+    if (size_ != 0U) {
+      addr_ = map();
+    }
+  }
 
   ~mmap() {
     if (addr_ != nullptr) {
@@ -93,15 +97,15 @@ struct mmap {
   }
 
   mmap& operator=(mmap&& o) {
-    f_ = std::move(o.f_);
-    prot_ = o.prot_;
-    size_ = o.size_;
-    used_size_ = o.used_size_;
-    addr_ = o.addr_;
+    auto tmp = mmap(std::move(o));
+    std::swap(f_, tmp.f_);
+    std::swap(prot_, tmp.prot_);
+    std::swap(size_, tmp.size_);
+    std::swap(used_size_, tmp.used_size_);
+    std::swap(addr_, tmp.addr_);
 #ifdef _WIN32
-    file_mapping_ = o.file_mapping_;
+    std::swap(file_mapping_, tmp.file_mapping_);
 #endif
-    o.addr_ = nullptr;
     return *this;
   }
 
@@ -271,12 +275,12 @@ private:
   }
 
   file f_;
-  protection prot_;
-  std::size_t size_;
-  std::size_t used_size_;
-  void* addr_;
+  protection prot_{protection::READ};
+  std::size_t size_{0U};
+  std::size_t used_size_{0U};
+  void* addr_{nullptr};
 #ifdef _WIN32
-  HANDLE file_mapping_;
+  HANDLE file_mapping_{nullptr};
 #endif
 };
 

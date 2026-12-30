@@ -105,7 +105,7 @@ private:
 
 int main() {
   constexpr auto const MODE =
-      cista::mode::WITH_VERSION | cista::mode::WITH_INTEGRITY;
+      cista::mode::WITH_STATIC_VERSION | cista::mode::WITH_INTEGRITY;
   auto const s1 = route{"S1", {1, 2, 3}};
   auto const buf = cista::serialize<MODE>(s1);
   auto const* loaded = cista::deserialize<route, MODE>(buf);
@@ -455,6 +455,8 @@ classes do not inherit the hook.
 - **`rtree`:** entries that are not in use are written like empty ones, with their
   coordinates, and freed nodes are cleared, so that deleted data does not reach a
   buffer. This does not include `mm_rtree` (section 13).
+- **`bitvec`:** `SERIALIZE_BIG_ENDIAN` converts the number of bits. Big-endian buffers
+  with a `bitvec` that an older version wrote have to be written again.
 
 **Stricter loading** (not with `UNCHECKED` or `CAST`):
 
@@ -466,7 +468,14 @@ classes do not inherit the hook.
   unrelated mode (section 13). If it saves something other than the value, add an empty
   `check_state` for the `strong` type. Otherwise the buffer is loaded as if it held the
   value.
-- **`bitvec`** must have enough blocks for its number of bits.
+- **`bitvec`** must have exactly the blocks that its number of bits needs.
+- **Owned memory:** all vectors, strings, `unique_ptr`s and hash tables together cannot
+  own more bytes than the buffer has. So a small buffer cannot make loading visit the
+  same elements again and again.
+- **Everything that has been converted** is checked once more in a second pass, also
+  without `DEEP_CHECK` (section 10.3). Your own hooks see both passes.
+- **Your own containers** can have a function `bool cista_is_consistent() const`. Loading
+  calls it after the members have been converted and checked.
 - **`rtree`** must have a valid structure: node kinds and sizes, links, height, number
   of entries and the free list.
 
@@ -663,13 +672,13 @@ children, their types, the numbers it converts itself, and its pointer.
 
 | Storage | Containers |
 |---|---|
-| `object`: children inside, all alive | `array`, `pair`, `tuple`, `strong`, `bitset`, `chrono` types |
+| `object`: children inside, all alive | `array`, `pair`, `tuple`, `strong`, `bitset`, `bitvec`, `chrono` types |
 | `tagged`: children inside, a tag says which one is alive | `optional`, `variant` |
 | `block`: children in a block behind a pointer | `vector`, `unique_ptr`, hash maps and sets |
 | `other`: never skipped as a whole | strings, `mutable_fws_multimap` |
 
 All analyses derive their answer from this description. Containers built on
-`cista_members()`, such as `bitvec`, `nvec` and `vecvec`, need no entry.
+`cista_members()`, such as `nvec` and `vecvec`, need no entry.
 
 ### 10.3 Analyses
 
@@ -682,7 +691,9 @@ verbatim elements is saved with one copy.
 **Verbatim when loading.** A type is verbatim if loading it would convert, check and
 visit nothing. The check of the parent already covers its memory. A `vector` of such
 elements is loaded with one bounds check, whatever its size. `optional` and `variant`
-are never verbatim here, because their tag has to be checked.
+are never verbatim here, because their tag has to be checked. The same is true for
+`bool`, which has to be 0 or 1, and for types with a `cista_is_consistent()`, unless the
+mode is `UNCHECKED`.
 
 **Pointer elision.** The serialization context records where objects were written, so
 that raw pointers and `offset_ptr` can be resolved later. A search through the type
@@ -691,18 +702,21 @@ recording is compiled out (`TrackPointers` is `false`).
 
 **Check elision.** Members and elements lie inside an object that has just been
 checked, so they get no bounds and alignment check of their own. Pointers read from
-the buffer are always checked. There is no elision for:
+the buffer are always checked. There is no elision for types with `cista_members()` or
+user overloads, which could refer to any address.
 
-- types with `cista_members()` or user overloads, which could refer to any address;
-- hash tables whose entries could change the table's control bytes while they are
-  converted.
+**Second pass.** It finds objects that changed after they were checked: in a crafted
+buffer, two objects can share memory, and converting one in place then changes the
+other. With `DEEP_CHECK`, it also follows non-owning pointers. Without `DEEP_CHECK`, it
+only runs if the first pass has converted something. It is compiled out if loading
+converts nothing in place and, with `DEEP_CHECK`, no non-owning pointer is reachable. It
+therefore stays for `cista::raw` containers, whose pointers are converted, and for
+containers with `SERIALIZE_BIG_ENDIAN`. If the first pass converts something,
+`cista_is_consistent()` is only called in the second one.
 
-**Second pass of `DEEP_CHECK`.** It follows non-owning pointers and finds objects that
-changed after they were checked. In a crafted buffer, two objects can share memory,
-and converting one in place then changes the other. The pass is left out if no
-non-owning pointer is reachable and loading converts nothing in place. It therefore
-also stays for `cista::raw` containers, whose pointers are converted, and for
-containers with `SERIALIZE_BIG_ENDIAN`.
+**Deeply nested data.** Loading descends into 32 nested containers. What lies deeper is
+put into a queue, and so are the targets of non-owning pointers. A crafted buffer cannot
+use up the stack.
 
 To visit each object once, `DEEP_CHECK` remembers pairs of an address and a type. In every
 build, the type is identified by the address of a variable (`type_id_v<T>`), not by its
@@ -891,7 +905,7 @@ ws --std c++26 --flags=-freflection      # reflection engine
 
 | Test | What it proves |
 |---|---|
-| `golden_test.cc`, `test/golden/` | About 100 types: every backend reproduces the hashes and bytes that an older version wrote (`1d45f71`, C++17, GCC), and loads them with all checks on. The baseline reproduces them, too. Compilers other than GCC check only the buffers without a type hash, because some type hashes differ between compilers (section 13) |
+| `golden_test.cc`, `test/golden/` | About 100 types: every backend reproduces the hashes and bytes that an older version wrote (`1d45f71`, C++17, GCC), and loads them with all checks on. The baseline reproduces them, too, except for `bitvec` in big-endian buffers (section 8.1). Compilers other than GCC check only the buffers without a type hash, because some type hashes differ between compilers (section 13) |
 | `cpp26_reflection_test.cc` | Types that only C++26 accepts, pinned hashes, annotations, analyses, layouts with shared bytes |
 | `hook_detection_test.cc` | User overloads are recognised, also if they return exactly what Cista's function for the same type returns. Functions of a base class are not skipped |
 | `container_model_test.cc` | Every container alias has a model and both type hashes; a new one fails until it is described |
@@ -969,10 +983,11 @@ programs run at once, give each its own directory; otherwise the file tests can 
   does not compile for the targets of Cista, loading does not compile, either. In all
   three cases, an empty `check_state` for the type is enough.
 - **Big endian.** `SERIALIZE_BIG_ENDIAN` converts integers and `chrono` types, but not
-  enums, floating-point numbers, alone or in a `strong`, or the number of bits of a
-  `bitvec`. They keep the byte order of the machine that wrote the buffer. Buffers with
-  such values are not portable between machines with different byte orders, and loading
-  notices at most a `bitvec` whose size does not fit. The baseline has the same limit.
+  enums, floating-point numbers, alone or in a `strong`, or the number of bits in a
+  class derived from `bitvec`. They keep the byte order of the machine that wrote the
+  buffer. Buffers with such values are not portable between machines with different byte
+  orders, and loading notices at most a number of bits that does not fit. The baseline
+  has the same limit, also for `bitvec` itself.
 - **Deleted entries of an `mm_rtree`** stay in its file until their place is used again
   or their whole node is freed, because its nodes are used directly in the file and are
   never saved. The baseline does not clear freed nodes, either.
@@ -995,8 +1010,6 @@ programs run at once, give each its own directory; otherwise the file tests can 
   has another hash, and its buffers are not portable between the two compilers with
   `WITH_VERSION`. The baseline has the same limit. The schema hash contains such
   names, too.
-- **`cista::optional`** never destroys its value, so an optional string leaks. The
-  baseline does the same.
 
 ## 14. Source map
 

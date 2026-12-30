@@ -7,6 +7,7 @@
 
 #include "cista/containers/pair.h"
 #include "cista/decay.h"
+#include "cista/hashing.h"
 #include "cista/is_iterable.h"
 #include "cista/reflection/backend.h"
 #include "cista/reflection/for_each_field.h"
@@ -62,6 +63,8 @@ consteval bool bitwise_equal() {
     return !has_equality_function<T>;
   } else if constexpr (std::is_array_v<T>) {
     return bitwise_equal<std::remove_cv_t<std::remove_extent_t<T>>>();
+  } else if constexpr (has_seeded_hash_v<T>) {
+    return false;  // compared with its operator==
   } else if constexpr (reflect_members_v<T> && !is_iterable_v<T> &&
                        to_tuple_works_v<T>) {
     // equal_to compares such a type member by member: that equals memcmp
@@ -109,6 +112,9 @@ struct equal_to {
         }
       }
       return true;
+    } else if constexpr (has_seeded_hash_v<Type> &&
+                         std::is_same_v<Type, Type1>) {
+      return a == b;
     } else if constexpr (is_iterable_v<Type> && is_iterable_v<Type1>) {
       using std::begin;
       using std::end;

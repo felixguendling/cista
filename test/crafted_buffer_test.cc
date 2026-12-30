@@ -272,8 +272,8 @@ void check_corrupted_two() {
   check_corrupted<two<A, B>, MODE | cista::mode::SERIALIZE_BIG_ENDIAN>();
 }
 
-// The number of bits of a bitvec is not serialized: it is copied with the
-// object.
+// The number of bits of a bitvec has the byte order of the buffer. In a derived
+// class, it is copied with the object.
 struct derived_bits : data::bitvec {};
 struct with_bits {
   std::uint32_t before_;
@@ -315,13 +315,18 @@ void check_bitvec_size() {
         reinterpret_cast<std::uint8_t const*>(&member.size_) -
         reinterpret_cast<std::uint8_t const*>(&object));
   };
-  for (auto const position : {at(x.bits_, x), at(x.derived_, x)}) {
+  for (auto const is_derived : {false, true}) {
+    auto const position = is_derived ? at(x.derived_, x) : at(x.bits_, x);
     auto const with_size = [&](size_type const n) {
-      return with_number(original, position, n);
+      return with_number(original, position,
+                         is_derived ? n : cista::convert_endian<Mode>(n));
     };
-    // Fewer bits than the blocks hold: nothing is read that is not there.
+    // The number of blocks has to be the one that the bits need.
     CHECK_NOTHROW(load<with_bits, Mode>(with_size(128U)));
-    CHECK_NOTHROW(load<with_bits, Mode>(with_size(1U)));
+    CHECK_NOTHROW(load<with_bits, Mode>(with_size(65U)));
+    CHECK_THROWS(load<with_bits, Mode>(with_size(64U)));
+    CHECK_THROWS(load<with_bits, Mode>(with_size(1U)));
+    CHECK_THROWS(load<with_bits, Mode>(with_size(0U)));
     // More: test(128) would read a third block.
     CHECK_THROWS(load<with_bits, Mode>(with_size(129U)));
     CHECK_THROWS(load<with_bits, Mode>(

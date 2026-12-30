@@ -4,9 +4,11 @@
 #include <algorithm>
 #include <iterator>
 #include <string_view>
+#include <type_traits>
 
 #include "cista/containers/array.h"
 #include "cista/containers/vector.h"
+#include "cista/is_valid_index.h"
 #include "cista/strong.h"
 #include "cista/verify.h"
 
@@ -129,7 +131,8 @@ struct const_bucket final {
                                    const_bucket const& b) {
     assert(a.data_ == b.data_);
     assert(a.index_ == b.index_);
-    return a.i_ - b.i_;
+    return static_cast<difference_type>(a.i_) -
+           static_cast<difference_type>(b.i_);
   }
 
 private:
@@ -279,7 +282,8 @@ struct bucket final {
   friend difference_type operator-(bucket const& a, bucket const& b) {
     assert(a.data_ == b.data_);
     assert(a.index_ == b.index_);
-    return a.i_ - b.i_;
+    return static_cast<difference_type>(a.i_) -
+           static_cast<difference_type>(b.i_);
   }
 
 private:
@@ -569,20 +573,16 @@ struct basic_nvec {
 
   template <typename... Indices>
   size_type size(Key const first, Indices... rest) const {
-    constexpr auto const I = sizeof...(Indices);
-    verify(to_idx(first) < index_[I].size(), "nvec::at: index out of range");
-    if (sizeof...(Indices) == 0U) {
-      return get_size<N - sizeof...(Indices) - 1>(first);
-    } else {
-      return get_size<N - sizeof...(Indices) - 1>(index_[I][first], rest...);
-    }
+    static_assert(sizeof...(Indices) < N);
+    verify(to_idx(first) < size(), "nvec::size: index out of range");
+    return get_size<N - 1>(to_idx(first), rest...);
   }
 
   template <typename... Indices>
   bucket_t at(Key const first, Indices... rest) {
     constexpr auto const I = sizeof...(Indices);
     static_assert(I == N - 1);
-    verify(to_idx(first) < index_[I].size(), "nvec::at: index out of range");
+    verify(to_idx(first) < size(), "nvec::at: index out of range");
     return get_bucket(index_[I][to_idx(first)], rest...);
   }
 
@@ -590,7 +590,7 @@ struct basic_nvec {
   const_bucket_t at(Key const first, Indices... rest) const {
     constexpr auto const I = sizeof...(Indices);
     static_assert(I == N - 1);
-    verify(to_idx(first) < index_[I].size(), "nvec::at: index out of range");
+    verify(to_idx(first) < size(), "nvec::at: index out of range");
     return get_bucket(index_[I][to_idx(first)], rest...);
   }
 
@@ -624,8 +624,12 @@ struct basic_nvec {
   void add(Container&& c) {
     if constexpr (L == 0) {
       index_[0].push_back(static_cast<size_type>(data_.size() + c.size()));
-      data_.insert(std::end(data_), std::make_move_iterator(std::begin(c)),
-                   std::make_move_iterator(std::end(c)));
+      if constexpr (std::is_same_v<std::decay_t<Container>, bucket_t> ||
+                    std::is_same_v<std::decay_t<Container>, const_bucket_t>) {
+        data_.reserve(
+            static_cast<typename DataVec::size_type>(data_.size() + c.size()));
+      }
+      data_.insert(std::end(data_), std::begin(c), std::end(c));
     } else {
       index_[L].push_back(
           static_cast<size_type>(index_[L - 1].size() + c.size() - 1U));
@@ -638,16 +642,24 @@ struct basic_nvec {
   template <std::size_t L, typename... Rest>
   size_type get_size(index_value_type const i, index_value_type const j,
                      Rest... rest) const {
-    if constexpr (sizeof...(Rest) == 0U) {
-      return index_[L][i + j + 1] - index_[L][i + j];
-    } else {
-      return get_size<L>(index_[L][i + j], rest...);
-    }
+    return get_size<L - 1>(static_cast<index_value_type>(index_[L][i] + j),
+                           rest...);
   }
 
   template <std::size_t L>
   size_type get_size(index_value_type const i) const {
     return index_[L][i + 1] - index_[L][i];
+  }
+
+  bool cista_is_consistent() const {
+    auto size = static_cast<std::size_t>(data_.size());
+    for (auto const& index : index_) {
+      if (!is_valid_index(index, size)) {
+        return false;
+      }
+      size = index.empty() ? 0U : index.size() - 1U;
+    }
+    return true;
   }
 
   array<IndexVec, N> index_;

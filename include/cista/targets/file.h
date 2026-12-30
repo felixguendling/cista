@@ -15,6 +15,7 @@
 
 #include <cinttypes>
 #include <memory>
+#include <utility>
 
 #include "cista/buffer.h"
 #include "cista/chunk.h"
@@ -77,10 +78,9 @@ struct file {
   }
 
   file& operator=(file&& o) {
-    f_ = o.f_;
-    size_ = o.size_;
-    o.f_ = nullptr;
-    o.size_ = 0U;
+    auto tmp = file(std::move(o));
+    std::swap(f_, tmp.f_);
+    std::swap(size_, tmp.size_);
     return *this;
   }
 
@@ -235,10 +235,9 @@ struct file {
   }
 
   file& operator=(file&& o) {
-    f_ = o.f_;
-    size_ = o.size_;
-    o.f_ = nullptr;
-    o.size_ = 0U;
+    auto tmp = file(std::move(o));
+    std::swap(f_, tmp.f_);
+    std::swap(size_, tmp.size_);
     return *this;
   }
 
@@ -258,6 +257,7 @@ struct file {
   }
 
   buffer content() {
+    std::rewind(f_);
     auto b = buffer(size());
     verify(std::fread(b.data(), 1U, b.size(), f_) == b.size(), "read error");
     return b;

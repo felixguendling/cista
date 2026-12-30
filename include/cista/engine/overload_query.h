@@ -147,6 +147,7 @@ CISTA_TWINS_FN_LAST((typename T, template <typename> typename Ptr,
                      typename Eq),
                     (hash_storage<T, Ptr, GetKey, GetValue, Hash, Eq>));
 CISTA_TWINS_FN_LAST((std::size_t Size), (bitset<Size>));
+CISTA_TWINS_FN_LAST((typename Vec, typename Key), (basic_bitvec<Vec, Key>));
 CISTA_TWINS_FN_LAST((typename T, std::size_t Size), (array<T, Size>));
 CISTA_TWINS_FN_LAST((typename A, typename B), (pair<A, B>));
 CISTA_TWINS_FN_LAST((typename A, typename B), (std::pair<A, B>));
