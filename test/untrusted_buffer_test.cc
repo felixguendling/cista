@@ -376,7 +376,7 @@ void check_changed_after_check(Init&& init, Attack&& attack) {
 }
 
 TEST_CASE("untrusted: change after check, big endian") {
-  constexpr auto const kMode = mode::SERIALIZE_BIG_ENDIAN;
+  static constexpr auto const kMode = mode::SERIALIZE_BIG_ENDIAN;
 
   struct link {
     data::vector<std::uint32_t> numbers_;
