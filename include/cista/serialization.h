@@ -30,18 +30,19 @@
 namespace cista {
 
 namespace detail {
-template <typename T, mode Mode>
-struct is_verbatim_integer_vector : std::false_type {};
-
-template <typename T, template <typename> typename Ptr, bool Indexed,
-          typename SizeType, mode Mode>
-struct is_verbatim_integer_vector<basic_vector<T, Ptr, Indexed, SizeType>, Mode>
-    : std::bool_constant<std::is_integral_v<T> && !std::is_same_v<T, bool> &&
-                         (sizeof(T) == 1 ||
-                          !endian_conversion_necessary<Mode>())> {};
-
 template <typename T>
 inline char type_id{};
+
+template <typename T, mode Mode>
+constexpr bool needs_ptr_check() {
+  if constexpr (std::is_pointer_v<T> || std::is_same_v<T, bool>) {
+    return true;
+  } else if constexpr (std::is_scalar_v<T> || is_strong_v<T>) {
+    return endian_conversion_necessary<Mode>();
+  } else {
+    return !to_tuple_works_v<T>;
+  }
+}
 
 template <typename T>
 struct is_owner : std::false_type {};
@@ -204,7 +205,8 @@ void serialize(Ctx& c, T const* origin, offset_t const pos) {
       auto const member_offset = offset_between(origin, member);
       serialize(c, member, pos + member_offset);
     });
-  } else if constexpr (std::numeric_limits<Type>::is_integer) {
+  } else if constexpr (std::numeric_limits<Type>::is_integer &&
+                       endian_conversion_necessary<Ctx::MODE>()) {
     c.write(pos, convert_endian<Ctx::MODE>(*origin));
   } else {
     CISTA_UNUSED_PARAM(origin)
@@ -242,15 +244,11 @@ void serialize(Ctx& c,
     }
   }
 
-  // Integers that need no endian conversion were already copied in their
-  // complete serialized representation by c.write above.
-  if constexpr (!detail::is_verbatim_integer_vector<Type, Ctx::MODE>::value) {
-    if (origin->el_ != nullptr) {
-      auto i = 0U;
-      for (auto it = start; it != start + static_cast<offset_t>(size);
-           it += serialized_size<T>()) {
-        serialize(c, static_cast<T const*>(origin->el_ + i++), it);
-      }
+  if (origin->el_ != nullptr) {
+    auto i = 0U;
+    for (auto it = start; it != start + static_cast<offset_t>(size);
+         it += serialized_size<T>()) {
+      serialize(c, static_cast<T const*>(origin->el_ + i++), it);
     }
   }
 }
@@ -439,14 +437,18 @@ template <typename Ctx, typename Rep, typename Period>
 void serialize(Ctx& c, std::chrono::duration<Rep, Period> const* origin,
                offset_t const pos) {
   static_assert(sizeof(origin->count() == sizeof(*origin)));
-  c.write(pos, convert_endian<Ctx::MODE>(origin->count()));
+  if constexpr (endian_conversion_necessary<Ctx::MODE>()) {
+    c.write(pos, convert_endian<Ctx::MODE>(origin->count()));
+  }
 }
 
 template <typename Ctx, typename Clock, typename Dur>
 void serialize(Ctx& c, std::chrono::time_point<Clock, Dur> const* origin,
                offset_t const pos) {
   static_assert(sizeof(origin->time_since_epoch().count()) == sizeof(*origin));
-  c.write(pos, convert_endian<Ctx::MODE>(origin->time_since_epoch().count()));
+  if constexpr (endian_conversion_necessary<Ctx::MODE>()) {
+    c.write(pos, convert_endian<Ctx::MODE>(origin->time_since_epoch().count()));
+  }
 }
 
 template <typename Ctx, std::size_t Size>
@@ -857,7 +859,9 @@ void deserialize_members(Ctx const& c, T* el) {
 template <typename Ctx, typename T>
 void deserialize(Ctx const& c, T* el) {
   using Type = decay_t<T>;
-  c.check_ptr(el);
+  if constexpr (detail::needs_ptr_check<Type, Ctx::MODE>()) {
+    c.check_ptr(el);
+  }
   if constexpr (detail::is_owner<Type>::value &&
                 is_mode_enabled(Ctx::MODE, mode::_PHASE_II)) {
     if (!c.enter(el)) {
@@ -870,26 +874,21 @@ void deserialize(Ctx const& c, T* el) {
   if constexpr (is_mode_disabled(Ctx::MODE, mode::UNCHECKED)) {
     check_state(c, el);
   }
-  // The vector's check_state validates the complete buffer and its alignment.
-  // Non-bool integers need no per-element work unless endian conversion is
-  // needed. Keep generic recurse callbacks unchanged for other callers.
-  if constexpr (!detail::is_verbatim_integer_vector<Type, Ctx::MODE>::value) {
-    if constexpr (detail::is_owner<Type>::value &&
-                  is_mode_disabled(Ctx::MODE, mode::UNCHECKED)) {
-      if (c.depth_ == Ctx::kMaxDepth) {
-        c.tasks_.push_back({[](void const* ctx, void* x) {
-                              deserialize_members(*static_cast<Ctx const*>(ctx),
-                                                  static_cast<T*>(x));
-                            },
-                            const_cast<void*>(static_cast<void const*>(el))});
-        return;
-      }
-      ++c.depth_;
-      deserialize_members(c, el);
-      --c.depth_;
-    } else {
-      deserialize_members(c, el);
+  if constexpr (detail::is_owner<Type>::value &&
+                is_mode_disabled(Ctx::MODE, mode::UNCHECKED)) {
+    if (c.depth_ == Ctx::kMaxDepth) {
+      c.tasks_.push_back({[](void const* ctx, void* x) {
+                            deserialize_members(*static_cast<Ctx const*>(ctx),
+                                                static_cast<T*>(x));
+                          },
+                          const_cast<void*>(static_cast<void const*>(el))});
+      return;
     }
+    ++c.depth_;
+    deserialize_members(c, el);
+    --c.depth_;
+  } else {
+    deserialize_members(c, el);
   }
 }
 
@@ -1299,6 +1298,7 @@ T* deserialize(std::uint8_t* from, std::uint8_t* to = nullptr) {
     auto const el = reinterpret_cast<T*>(from + data_start(Mode));
 
     deserialization_context<Mode> c{from, to};
+    c.check_ptr(el);
     deserialize_all(c, el);
 
     if constexpr (is_mode_enabled(Mode, mode::DEEP_CHECK) ||
