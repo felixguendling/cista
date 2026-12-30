@@ -103,6 +103,10 @@ struct base_flat_matrix {
     std::fill(begin(entries_), end(entries_), t);
   }
 
+  bool cista_is_consistent() const {
+    return n_rows_ == 0U || n_columns_ <= entries_.size() / n_rows_;
+  }
+
   size_type n_rows_{0U}, n_columns_{0U};
   Vector entries_;
 };

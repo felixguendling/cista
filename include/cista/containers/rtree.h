@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cinttypes>
+#include <algorithm>
 #include <filesystem>
 
 #include "cista/cista_member_offset.h"
@@ -622,6 +623,30 @@ struct basic_rtree {
       get_node(node_id).count_ = to_idx(m_.free_list_);
     }
     m_.free_list_ = node_id;
+  }
+
+  bool cista_is_consistent() const {
+    constexpr auto const kMaxDepth = 64U;
+    auto n_visited = std::size_t{0U};
+    auto const is_valid = [&](auto&& self, node_idx_t const idx,
+                              std::uint32_t const depth) -> bool {
+      if (to_idx(idx) >= nodes_.size() || depth == kMaxDepth ||
+          ++n_visited > nodes_.size()) {
+        return false;
+      }
+      auto const& n = get_node(idx);
+      if (n.count_ > MaxItems) {
+        return false;
+      }
+      return n.kind_ == kind::kLeaf ||
+             (n.kind_ == kind::kBranch &&
+              std::all_of(begin(n.children_), begin(n.children_) + n.count_,
+                          [&](node_idx_t const child) {
+                            return self(self, child, depth + 1U);
+                          }));
+    };
+    return m_.root_ == node_idx_t::invalid() ||
+           is_valid(is_valid, m_.root_, 0U);
   }
 
   void write_meta(std::filesystem::path const& p) { write(p, m_); }

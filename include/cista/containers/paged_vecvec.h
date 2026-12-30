@@ -394,6 +394,13 @@ struct paged_vecvec {
     return p;
   }
 
+  bool cista_is_consistent() const {
+    return std::all_of(std::begin(idx_), std::end(idx_), [&](page_t const& p) {
+      return p.start_ <= paged_.data_.size() &&
+             p.size_ <= paged_.data_.size() - p.start_;
+    });
+  }
+
   Paged paged_;
   Index idx_;
 };

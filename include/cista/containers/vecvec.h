@@ -10,6 +10,7 @@
 #include "cista/const_iterator.h"
 #include "cista/containers/vector.h"
 #include "cista/gpu_compat.h"
+#include "cista/is_valid_index.h"
 #include "cista/type_traits.h"
 #include "cista/verify.h"
 
@@ -467,6 +468,10 @@ struct basic_vecvec {
   friend const_iterator begin(basic_vecvec const& m) { return m.begin(); }
   CISTA_GPU_COMPAT
   friend const_iterator end(basic_vecvec const& m) { return m.end(); }
+
+  bool cista_is_consistent() const {
+    return is_valid_index(bucket_starts_, data_.size());
+  }
 
   DataVec data_;
   IndexVec bucket_starts_;

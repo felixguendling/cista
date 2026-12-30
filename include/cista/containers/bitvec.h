@@ -504,6 +504,10 @@ struct basic_bitvec {
     return out << b.str();
   }
 
+  bool cista_is_consistent() const {
+    return blocks_.size() == num_blocks(size_);
+  }
+
   size_type size_{0U};
   Vec blocks_;
 };

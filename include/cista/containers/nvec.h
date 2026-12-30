@@ -8,6 +8,7 @@
 
 #include "cista/containers/array.h"
 #include "cista/containers/vector.h"
+#include "cista/is_valid_index.h"
 #include "cista/strong.h"
 #include "cista/verify.h"
 
@@ -648,6 +649,17 @@ struct basic_nvec {
   template <std::size_t L>
   size_type get_size(index_value_type const i) const {
     return index_[L][i + 1] - index_[L][i];
+  }
+
+  bool cista_is_consistent() const {
+    auto size = static_cast<std::size_t>(data_.size());
+    for (auto const& index : index_) {
+      if (!is_valid_index(index, size)) {
+        return false;
+      }
+      size = index.empty() ? 0U : index.size() - 1U;
+    }
+    return true;
   }
 
   array<IndexVec, N> index_;

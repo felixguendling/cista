@@ -5,6 +5,7 @@
 #include <type_traits>
 
 #include "cista/containers/vector.h"
+#include "cista/is_valid_index.h"
 #include "cista/strong.h"
 
 namespace cista {
@@ -197,6 +198,10 @@ struct fws_multimap {
   std::size_t index_size() const { return index_.size(); }
   std::size_t data_size() const { return data_.size(); }
   bool finished() const { return complete_; }
+
+  bool cista_is_consistent() const {
+    return is_valid_index(index_, data_.size());
+  }
 
   DataVec data_;
   IndexVec index_;

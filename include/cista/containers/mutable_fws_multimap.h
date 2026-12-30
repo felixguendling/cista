@@ -626,6 +626,13 @@ struct dynamic_fws_multimap_base {
     return size_type{cista::trailing_zeros(to_idx(size))};
   }
 
+  bool cista_is_consistent() const {
+    return std::all_of(
+        std::begin(index_), std::end(index_), [&](index_type const& i) {
+          return i.begin_ <= data_.size() && i.size_ <= data_.size() - i.begin_;
+        });
+  }
+
   index_vec_t index_;
   data_vec_t data_;
   array<index_vec_t, Log2MaxEntriesPerBucket + 1U> free_buckets_;
