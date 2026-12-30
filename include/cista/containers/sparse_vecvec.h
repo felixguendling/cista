@@ -142,6 +142,27 @@ struct basic_sparse_vecvec {
   size_type size() const { return has_bucket_.size(); }
   bool empty() const { return size() == 0U; }
 
+  bool cista_is_consistent() const {
+    constexpr auto const kBlocksPerKeyFrame = kBlockSize / kBitsPerBlock;
+    auto const& blocks = has_bucket_.blocks_;
+    if (blocks.empty()) {
+      return true;
+    }
+    auto next = std::size_t{1U};
+    for (auto i = size_type{0U}; i != blocks.size(); ++i) {
+      auto const frame = i / kBlocksPerKeyFrame;
+      if (i % kBlocksPerKeyFrame == 0U &&
+          (frame >= key_frames_.size() ||
+           static_cast<std::size_t>(to_idx(key_frames_[frame])) != next)) {
+        return false;
+      }
+      next +=
+          popcount(i + 1U == blocks.size() ? has_bucket_.sanitized_last_block()
+                                           : blocks[i]);
+    }
+    return next <= data_.size();
+  }
+
   BitVec has_bucket_;
   KeyFrames key_frames_;
   Data data_;

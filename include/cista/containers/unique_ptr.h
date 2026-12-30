@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "cista/containers/ptr.h"
+#include "cista/type_traits.h"
 
 namespace cista {
 
@@ -28,11 +29,13 @@ struct basic_unique_ptr {
   }
 
   basic_unique_ptr& operator=(basic_unique_ptr&& o) noexcept {
-    reset();
-    el_ = o.el_;
-    self_allocated_ = o.self_allocated_;
+    T* const el = o.el_;
+    auto const self_allocated = o.self_allocated_;
     o.el_ = nullptr;
     o.self_allocated_ = false;
+    reset();
+    el_ = el;
+    self_allocated_ = self_allocated;
     return *this;
   }
 
@@ -47,9 +50,9 @@ struct basic_unique_ptr {
   void reset() {
     if (self_allocated_ && el_ != nullptr) {
       delete el_;
-      el_ = nullptr;
-      self_allocated_ = false;
     }
+    el_ = nullptr;
+    self_allocated_ = false;
   }
 
   explicit operator bool() const noexcept { return el_ != nullptr; }
@@ -87,7 +90,11 @@ using unique_ptr = basic_unique_ptr<T, ptr<T>>;
 
 template <typename T, typename... Args>
 unique_ptr<T> make_unique(Args&&... args) {
-  return unique_ptr<T>{new T{std::forward<Args>(args)...}, true};
+  if constexpr (is_copy_or_move_v<T, Args...>) {
+    return unique_ptr<T>{new T(std::forward<Args>(args)...), true};
+  } else {
+    return unique_ptr<T>{new T{std::forward<Args>(args)...}, true};
+  }
 }
 
 }  // namespace raw
@@ -99,7 +106,11 @@ using unique_ptr = basic_unique_ptr<T, ptr<T>>;
 
 template <typename T, typename... Args>
 unique_ptr<T> make_unique(Args&&... args) {
-  return unique_ptr<T>{new T{std::forward<Args>(args)...}, true};
+  if constexpr (is_copy_or_move_v<T, Args...>) {
+    return unique_ptr<T>{new T(std::forward<Args>(args)...), true};
+  } else {
+    return unique_ptr<T>{new T{std::forward<Args>(args)...}, true};
+  }
 }
 
 }  // namespace offset

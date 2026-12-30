@@ -1,4 +1,5 @@
 #include <iostream>
+#include <utility>
 
 #include "doctest.h"
 
@@ -76,6 +77,34 @@ TEST_CASE("cstring copy assign and copy construct") {
   s2 = s0;
   CHECK(s0 == s2);
   CHECK(s2.view() == LONG_STR);
+}
+
+TEST_CASE("cstring self assignment") {
+  auto const check = [](cstring s, char const* expected) {
+    auto& self = s;
+    s = self;
+    CHECK(s == cstring{expected, cstring::non_owning});
+    s = std::move(self);
+    CHECK(s == cstring{expected, cstring::non_owning});
+  };
+
+  check(cstring{SHORT_STR, cstring::owning}, SHORT_STR);
+  check(cstring{LONG_STR, cstring::owning}, LONG_STR);
+  check(cstring{LONG_STR, cstring::non_owning}, LONG_STR);
+}
+
+TEST_CASE("cstring assign a part of itself") {
+  auto s = cstring{LONG_STR, cstring::owning};
+  s = s.view();
+  CHECK(s == LONG_STR);
+  s = s.view().substr(1U);
+  CHECK(s == LONG_STR + 1);
+  s = s.view().substr(0U, 4U);
+  CHECK(s == "ello");
+  s = s.view().substr(1U);
+  CHECK(s == "llo");
+  s = s.view().substr(3U);
+  CHECK(s.empty());
 }
 
 TEST_CASE("cstring hash") {

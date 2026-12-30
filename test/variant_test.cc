@@ -1,7 +1,10 @@
 #include "doctest.h"
 
+#include <any>
 #include <array>
+#include <string>
 #include <utility>
+#include <vector>
 
 #ifdef SINGLE_HEADER
 #include "cista.h"
@@ -261,6 +264,37 @@ TEST_CASE("variant get_if") {
   CHECK(*str == "hello test test test test");
 }
 
+TEST_CASE("variant assign lvalue to same alternative") {
+  using variant = cista::variant<int, data::string>;
+
+  auto v = variant{1};
+  auto i = 2;
+  v = i;
+  CHECK(cista::get<int>(v) == 2);
+
+  auto const ci = 3;
+  v = ci;
+  CHECK(cista::get<int>(v) == 3);
+
+  auto a = variant{data::string{"a long string on the heap"}};
+  auto const b = variant{data::string{"another long string on the heap"}};
+  a = b;
+  CHECK(a == b);
+  CHECK(cista::get<data::string>(b) == "another long string on the heap");
+
+  auto s = data::string{"yet another long string on the heap"};
+  a = s;
+  CHECK(cista::get<data::string>(a) == s);
+  CHECK(s == "yet another long string on the heap");
+
+  a = std::move(s);
+  CHECK(cista::get<data::string>(a) == "yet another long string on the heap");
+
+  auto const& self = a;
+  a = self;
+  CHECK(cista::get<data::string>(a) == "yet another long string on the heap");
+}
+
 TEST_CASE("std visit") {
   std::visit(
       [](auto&& x) {
@@ -275,4 +309,66 @@ TEST_CASE("std visit") {
   auto v = cista::variant<int, float>{1};
   std::visit([](auto& x) { x += 1; }, v);
   CHECK(std::visit([](auto x) { return static_cast<int>(x); }, v) == 2);
+}
+
+// A default constructed variant has no value. Two of them are equal. Compared
+// to a variant with a value, it is greater (its index is the largest one).
+TEST_CASE("variant without value") {
+  using var = cista::variant<int, std::string>;
+  auto const long_str = std::string(40U, 'a');
+  auto const empty = var{};
+  auto const other = var{};
+  auto const one = var{1};
+
+  CHECK(empty == other);
+  CHECK(!(empty != other));
+  CHECK(!(empty < other));
+  CHECK(!(empty > other));
+  CHECK(empty <= other);
+  CHECK(empty >= other);
+  CHECK(empty != one);
+  CHECK(one < empty);
+  CHECK(empty.hash() == other.hash());
+  CHECK(empty.hash() != one.hash());
+
+  // Copy and move construction.
+  auto copy = empty;
+  CHECK(!copy.valid());
+  auto const moved = std::move(copy);
+  CHECK(!moved.valid());
+
+  // Assignment destroys the old value (checked by the leak detection of the
+  // address sanitizer).
+  auto a = var{long_str};
+  a = empty;
+  CHECK(!a.valid());
+  a = long_str;
+  CHECK(cista::get<std::string>(a) == long_str);
+  a = var{};
+  CHECK(!a.valid());
+
+  // Swap: both without value, then only one of them.
+  auto b = var{};
+  a.swap(b);
+  CHECK(!a.valid());
+  CHECK(!b.valid());
+  b = long_str;
+  a.swap(b);
+  CHECK(cista::get<std::string>(a) == long_str);
+  CHECK(!b.valid());
+}
+
+// std::any can hold a vector. So braces would create a vector with one entry
+// (the original vector) instead of a copy.
+TEST_CASE("variant copies a vector of any") {
+  using any_vec = std::vector<std::any>;
+  auto const v = any_vec{1, 2, 3};
+
+  auto assigned = cista::variant<int, any_vec>{1};
+  assigned = v;
+  CHECK(cista::get<any_vec>(assigned).size() == 3U);
+
+  auto emplaced = cista::variant<int, any_vec>{1};
+  CHECK(emplaced.emplace<any_vec>(v).size() == 3U);
+  CHECK(emplaced.emplace<1U>(v).size() == 3U);
 }

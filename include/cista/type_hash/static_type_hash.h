@@ -228,6 +228,18 @@ constexpr auto static_type_hash(basic_string_view<Ptr> const*,
   return h.combine(hash("string"));
 }
 
+template <typename Ptr, std::size_t NMaxTypes>
+constexpr auto static_type_hash(generic_cstring<Ptr> const*,
+                                hash_data<NMaxTypes> h) noexcept {
+  return h.combine(hash("cstring"));
+}
+
+template <typename Ptr, std::size_t NMaxTypes>
+constexpr auto static_type_hash(basic_cstring<Ptr> const*,
+                                hash_data<NMaxTypes> h) noexcept {
+  return h.combine(hash("cstring"));
+}
+
 template <typename T, std::size_t NMaxTypes>
 constexpr auto static_type_hash(indexed<T> const*,
                                 hash_data<NMaxTypes> h) noexcept {

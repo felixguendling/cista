@@ -1,8 +1,11 @@
 #pragma once
 
 #include <algorithm>
+#include <iterator>
+#include <limits>
 
 #include "cista/strong.h"
+#include "cista/verify.h"
 
 namespace cista {
 
@@ -121,7 +124,8 @@ struct paged_vecvec {
     friend difference_type operator-(basic_const_bucket const& a,
                                      basic_const_bucket const& b) {
       assert(a.pv_ == b.pv_);
-      return a.i_ - b.i_;
+      return static_cast<difference_type>(to_idx(a.i_)) -
+             static_cast<difference_type>(to_idx(b.i_));
     }
 
   private:
@@ -168,9 +172,10 @@ struct paged_vecvec {
     }
 
     void push_back(data_value_type const& x) {
+      auto const copy = x;
       auto& p = pv_->page(i_);
       p = pv_->paged_.resize_page(p, p.size_ + 1U);
-      (*this)[size() - 1U] = x;
+      (*this)[size() - 1U] = copy;
     }
 
     template <typename... Ts>
@@ -183,7 +188,8 @@ struct paged_vecvec {
       auto const old_offset = std::distance(begin(), it);
       auto const old_size = size();
       push_back(data_value_type{el});
-      return std::rotate(begin() + old_offset, begin() + old_size, end());
+      std::rotate(begin() + old_offset, begin() + old_size, end());
+      return begin() + old_offset;
     }
 
     template <typename T = std::decay_t<data_value_type>,
@@ -271,7 +277,8 @@ struct paged_vecvec {
     friend difference_type operator-(basic_bucket const& a,
                                      basic_bucket const& b) {
       assert(a.pv_ == b.pv_);
-      return a.i_ - b.i_;
+      return static_cast<difference_type>(to_idx(a.i_)) -
+             static_cast<difference_type>(to_idx(b.i_));
     }
 
   private:
@@ -334,9 +341,7 @@ struct paged_vecvec {
             typename = std::enable_if_t<std::is_convertible_v<
                 decltype(*std::declval<Container>().begin()), data_value_type>>>
   void emplace_back(Container&& bucket) {
-    auto p = paged_.create_page(
-        static_cast<typename Paged::page_size_type>(bucket.size()));
-    paged_.copy(p, std::begin(bucket), std::end(bucket));
+    auto const p = create_page(bucket);
     idx_.emplace_back(p);
   }
 
@@ -362,9 +367,7 @@ struct paged_vecvec {
             typename = std::enable_if_t<std::is_convertible_v<
                 decltype(*std::declval<Container>().begin()), data_value_type>>>
   void insert(Key const& k, Container&& bucket) {
-    auto p = paged_.create_page(
-        static_cast<typename Paged::page_size_type>(bucket.size()));
-    paged_.copy(p, std::begin(bucket), std::end(bucket));
+    auto const p = create_page(bucket);
     idx_.insert(idx_.begin() + to_idx(k), p);
   }
 
@@ -378,6 +381,24 @@ struct paged_vecvec {
   void clear() {
     paged_.clear();
     idx_.clear();
+  }
+
+  template <typename Container>
+  page_t create_page(Container& bucket) {
+    using page_size_type = typename Paged::page_size_type;
+    verify(bucket.size() <= std::numeric_limits<page_size_type>::max(),
+           "paged_vecvec: bucket too large");
+    auto const p =
+        paged_.create_page(static_cast<page_size_type>(bucket.size()));
+    paged_.copy(p, std::begin(bucket), std::end(bucket));
+    return p;
+  }
+
+  bool cista_is_consistent() const {
+    return std::all_of(std::begin(idx_), std::end(idx_), [&](page_t const& p) {
+      return p.start_ <= paged_.data_.size() &&
+             p.size_ <= paged_.data_.size() - p.start_;
+    });
   }
 
   Paged paged_;

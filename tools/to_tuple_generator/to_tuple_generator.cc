@@ -82,7 +82,7 @@ inline constexpr auto to_tuple_works_v =
 #if !defined(_MSC_VER) || defined(NDEBUG)
        std::is_standard_layout_v < T>&&
 #endif
-       !std::is_polymorphic_v<T>);
+       !std::is_polymorphic_v<T> && !std::is_union_v<T>);
 
 template <typename T,
           std::enable_if_t<detail::has_cista_members_v<T> && std::is_const_v<T>,
@@ -100,29 +100,41 @@ constexpr inline auto to_tuple(T&& t) {
   return t.cista_members();
 }
 
-template <typename T,
+template <typename T, typename Fn,
+          std::enable_if_t<detail::has_cista_members_v<T>, void*> = nullptr>
+inline auto apply_members(T& t, Fn&& fn) {
+  return std::apply(std::forward<Fn>(fn), to_tuple(t));
+}
+
+template <typename T, typename Fn,
           std::enable_if_t<!detail::has_cista_members_v<T>, void*> = nullptr>
-inline auto to_tuple(T& t) {
+inline auto apply_members(T& t, Fn&& fn) {
   constexpr auto const a = arity<T>();
   static_assert(a <= )"
             << max_members << R"(, "Max. supported members: )" << max_members
             << R"(");)"
             << R"(
   if constexpr (a == 0) {
-    return std::tie();
+    return fn();
   })";
 
   for (auto i = 1U; i <= max_members; ++i) {
     std::cout << R"( else if constexpr (a == )" << i << R"(U) {
     auto& [)" << var_list(i, false)
               << R"(] = t;
-    return std::tie()"
+    return fn()"
               << var_list(i, false) << R"();
   })";
   }
   std::cout << "\n}\n";
 
   std::cout << R"(
+template <typename T,
+          std::enable_if_t<!detail::has_cista_members_v<T>, void*> = nullptr>
+inline auto to_tuple(T& t) {
+  return apply_members(t, [](auto&... members) { return std::tie(members...); });
+}
+
 template <typename T>
 inline auto to_ptr_tuple(T&& t) {
   return detail::to_ptrs(to_tuple(std::forward<T>(t)));

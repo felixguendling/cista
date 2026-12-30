@@ -38,6 +38,14 @@ hash_t type_hash(std::chrono::time_point<Clock, Duration> const&, hash_t h,
   return h;
 }
 
+template <typename A, typename B>
+hash_t type_hash(std::pair<A, B> const&, hash_t h,
+                 std::map<hash_t, unsigned>& done) noexcept {
+  h = type_hash(A{}, h, done);
+  h = type_hash(B{}, h, done);
+  return hash_combine(h, hash("pair"));
+}
+
 template <typename T, std::size_t Size>
 hash_t type_hash(array<T, Size> const&, hash_t h,
                  std::map<hash_t, unsigned>& done) noexcept {
@@ -143,6 +151,18 @@ template <typename Ptr>
 hash_t type_hash(basic_string_view<Ptr> const&, hash_t h,
                  std::map<hash_t, unsigned>&) noexcept {
   return hash_combine(h, hash("string"));
+}
+
+template <typename Ptr>
+hash_t type_hash(generic_cstring<Ptr> const&, hash_t h,
+                 std::map<hash_t, unsigned>&) noexcept {
+  return hash_combine(h, hash("cstring"));
+}
+
+template <typename Ptr>
+hash_t type_hash(basic_cstring<Ptr> const&, hash_t h,
+                 std::map<hash_t, unsigned>&) noexcept {
+  return hash_combine(h, hash("cstring"));
 }
 
 template <typename T>

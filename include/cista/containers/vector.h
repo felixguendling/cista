@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "cista/allocator.h"
+#include "cista/construct.h"
 #include "cista/containers/ptr.h"
 #include "cista/exception.h"
 #include "cista/is_iterable.h"
@@ -83,15 +84,16 @@ struct basic_vector {
 
   basic_vector& operator=(basic_vector&& arr) noexcept {
     if (&arr != this) {
+      auto tmp = basic_vector(std::move(arr));
       deallocate();
 
-      el_ = arr.el_;
-      used_size_ = arr.used_size_;
-      self_allocated_ = arr.self_allocated_;
-      allocated_size_ = arr.allocated_size_;
+      el_ = tmp.el_;
+      used_size_ = tmp.used_size_;
+      self_allocated_ = tmp.self_allocated_;
+      allocated_size_ = tmp.allocated_size_;
 
-      if (arr.self_allocated_) {
-        arr.reset();
+      if (tmp.self_allocated_) {
+        tmp.reset();
       }
     }
     return *this;
@@ -99,7 +101,13 @@ struct basic_vector {
 
   basic_vector& operator=(basic_vector const& arr) {
     if (&arr != this) {
-      set(arr);
+      if constexpr (std::is_trivially_copyable_v<T>) {
+        set(arr);
+      } else {
+        auto copy = basic_vector(arr);
+        clear();
+        *this = std::move(copy);
+      }
     }
     return *this;
   }
@@ -189,7 +197,8 @@ struct basic_vector {
     auto copy_source = begin_it;
     auto copy_target = el_;
     for (; copy_source != end_it; ++copy_source, ++copy_target) {
-      new (copy_target) T{std::forward<decltype(*copy_source)>(*copy_source)};
+      construct_in_place<T>(copy_target,
+                            std::forward<decltype(*copy_source)>(*copy_source));
     }
 
     used_size_ = static_cast<size_type>(range_size);
@@ -225,11 +234,10 @@ struct basic_vector {
     auto const old_offset = std::distance(begin(), it);
     auto const old_size = used_size_;
 
-    reserve(used_size_ + 1);
-    new (el_ + used_size_) T{std::forward<Arg&&>(el)};
-    ++used_size_;
+    emplace_back(std::forward<Arg>(el));
 
-    return std::rotate(begin() + old_offset, begin() + old_size, end());
+    std::rotate(begin() + old_offset, begin() + old_size, end());
+    return begin() + old_offset;
   }
 
   template <typename El>
@@ -237,13 +245,22 @@ struct basic_vector {
     auto const old_offset = std::distance(begin(), it);
     auto const old_size = used_size_;
 
-    reserve(used_size_ + count);
-    for (auto i = size_type{0U}; i < count; ++i) {
-      new (el_ + used_size_) T{value};
-      ++used_size_;
-    }
+    append(count, [&](T* target) {
+      auto i = size_type{0U};
+      try {
+        for (; i < count; ++i) {
+          construct_in_place<T>(target + i, value);
+        }
+      } catch (...) {
+        while (i != 0U) {
+          target[--i].~T();
+        }
+        throw;
+      }
+    });
 
-    return std::rotate(begin() + old_offset, begin() + old_size, end());
+    std::rotate(begin() + old_offset, begin() + old_size, end());
+    return begin() + old_offset;
   }
 
   template <class InputIt>
@@ -252,12 +269,11 @@ struct basic_vector {
     auto const old_size = used_size_;
 
     for (; !(first == last); ++first) {
-      reserve(used_size_ + 1);
-      new (el_ + used_size_) T{std::forward<decltype(*first)>(*first)};
-      ++used_size_;
+      emplace_back(std::forward<decltype(*first)>(*first));
     }
 
-    return std::rotate(begin() + old_offset, begin() + old_size, end());
+    std::rotate(begin() + old_offset, begin() + old_size, end());
+    return begin() + old_offset;
   }
 
   template <class FwdIt>
@@ -268,7 +284,12 @@ struct basic_vector {
     }
 
     auto const pos_idx = pos - begin();
-    auto const new_count = static_cast<size_type>(std::distance(first, last));
+    auto const n = std::distance(first, last);
+    verify(
+        static_cast<std::uint64_t>(n) <=
+            std::uint64_t{std::numeric_limits<size_type>::max()} - used_size_,
+        "cista::vector: size_type exhausted");
+    auto const new_count = static_cast<size_type>(n);
     reserve(used_size_ + new_count);
     pos = begin() + pos_idx;
 
@@ -301,24 +322,19 @@ struct basic_vector {
   }
 
   void push_back(T const& el) {
-    reserve(used_size_ + 1U);
-    new (el_ + used_size_) T(el);
-    ++used_size_;
+    append(1U, [&](T* target) { new (target) T(el); });
   }
 
   void push_back(T&& el) {
-    reserve(used_size_ + 1U);
-    new (el_ + used_size_) T(std::move(el));
-    ++used_size_;
+    append(1U, [&](T* target) { new (target) T(std::move(el)); });
   }
 
   template <typename... Args>
   T& emplace_back(Args&&... el) {
-    reserve(used_size_ + 1U);
-    new (el_ + used_size_) T{std::forward<Args>(el)...};
-    T* ptr = el_ + used_size_;
-    ++used_size_;
-    return *ptr;
+    append(1U, [&](T* target) {
+      construct_in_place<T>(target, std::forward<Args>(el)...);
+    });
+    return back();
   }
 
   void resize(size_type const size) {
@@ -346,7 +362,7 @@ struct basic_vector {
     }
     reserve(size);
     for (auto i = used_size_; i < size; ++i) {
-      new (el_ + i) T{init};
+      new (el_ + i) T(init);
     }
     used_size_ = size;
   }
@@ -372,15 +388,39 @@ struct basic_vector {
       return;
     }
 
+    grow(new_size, [](T*) {});
+  }
+
+  // Constructs new elements behind the last one. The arguments of the new
+  // elements may refer to elements of this vector. Therefore, they have to be
+  // constructed before the existing elements are moved to the new memory.
+  template <typename Construct>
+  void append(size_type const count, Construct&& construct) {
+    verify(count <= std::numeric_limits<size_type>::max() - used_size_,
+           "cista::vector: size_type exhausted");
+    auto const new_size = static_cast<size_type>(used_size_ + count);
+    if (new_size > allocated_size_) {
+      grow(new_size, std::forward<Construct>(construct));
+    } else {
+      construct(ptr_cast(el_) + used_size_);
+    }
+    used_size_ = new_size;
+  }
+
+  template <typename Construct>
+  void grow(size_type const new_size, Construct&& construct) {
     auto next_size = next_power_of_two(new_size);
     if (next_size < new_size) {
       next_size = std::numeric_limits<size_type>::max();
     }
     auto num_bytes = static_cast<std::size_t>(next_size) * sizeof(T);
-    auto mem_buf = static_cast<T*>(std::malloc(num_bytes));  // NOLINT
-    if (mem_buf == nullptr) {
+    auto mem = std::unique_ptr<void, void (*)(void*)>{
+        std::malloc(num_bytes), [](void* p) { std::free(p); }};  // NOLINT
+    if (mem == nullptr) {
       throw_exception(std::bad_alloc());
     }
+    auto const mem_buf = static_cast<T*>(mem.get());
+    construct(mem_buf + used_size_);
 
     if (size() != 0) {
       try {
@@ -399,6 +439,7 @@ struct basic_vector {
 
     auto free_me = el_;
     el_ = mem_buf;
+    mem.release();
     if (self_allocated_) {
       std::free(free_me);  // NOLINT
     }
@@ -427,7 +468,7 @@ struct basic_vector {
       }
       used_size_ -= static_cast<size_type>(std::distance(new_end, end()));
     }
-    return end();
+    return first;
   }
 
   bool contains(T const* el) const noexcept {

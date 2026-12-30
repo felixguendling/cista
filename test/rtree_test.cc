@@ -24,7 +24,68 @@ void fill_rand_rect(std::vector<cista::rtree<size_t>::rect>& rand_vector) {
   rand_vector.emplace_back(rand_rect);
 }
 
+// 200 entries, up to 64 per node: there are leaves (with data) and at least one
+// branch (with children). The nodes are the last part of the buffer. All of
+// their integers have to be converted: count, children, data and integer
+// coordinates. Like everywhere else, floating point numbers are not converted.
+template <typename NumType>
+void check_rtree_big_endian() {
+  using rtree = cista::offset::rtree<std::uint32_t, 2U, NumType>;
+  constexpr auto const kMode =
+      cista::mode::SERIALIZE_BIG_ENDIAN | cista::mode::DEEP_CHECK;
+
+  auto t = rtree{};
+  for (auto i = 0U; i != 200U; ++i) {
+    auto const x = static_cast<NumType>(i);
+    t.insert({x, x}, {x, x}, i);
+  }
+  auto buf = cista::serialize<kMode>(t);
+
+  auto const n_nodes = t.nodes_.size();
+  auto const* nodes = reinterpret_cast<typename rtree::node const*>(
+      buf.data() + buf.size() - n_nodes * sizeof(typename rtree::node));
+  auto n_branches = 0U;
+  for (auto i = 0U; i != n_nodes; ++i) {
+    auto const& expected = t.nodes_[typename rtree::node_idx_t{i}];
+    CHECK(cista::convert_endian<kMode>(nodes[i].count_) == expected.count_);
+    CHECK(nodes[i].kind_ == expected.kind_);
+    auto const is_leaf = expected.kind_ == rtree::kind::kLeaf;
+    n_branches += is_leaf ? 0U : 1U;
+    for (auto j = 0U; j != expected.count_; ++j) {
+      if (is_leaf) {
+        CHECK(cista::convert_endian<kMode>(nodes[i].data_[j]) ==
+              expected.data_[j]);
+      } else {
+        CHECK(cista::convert_endian<kMode>(nodes[i].children_[j].v_) ==
+              expected.children_[j].v_);
+      }
+      if constexpr (std::is_integral_v<NumType>) {
+        CHECK(cista::convert_endian<kMode>(nodes[i].rects_[j].min_[0]) ==
+              expected.rects_[j].min_[0]);
+      }
+    }
+  }
+  CHECK(n_branches != 0U);
+
+  // Each entry is still found at its position, and nothing else.
+  auto const* loaded = cista::deserialize<rtree, kMode>(buf);
+  for (auto i = 0U; i != 200U; ++i) {
+    auto const x = static_cast<NumType>(i);
+    auto found = std::vector<std::uint32_t>{};
+    loaded->search({x, x}, {x, x},
+                   [&](auto const&, auto const&, std::uint32_t const data) {
+                     found.emplace_back(data);
+                     return true;
+                   });
+    CHECK(found == std::vector<std::uint32_t>{i});
+  }
+}
+
 TEST_SUITE("rtree") {
+  TEST_CASE("big endian") {
+    SUBCASE("float coordinates") { check_rtree_big_endian<float>(); }
+    SUBCASE("integer coordinates") { check_rtree_big_endian<std::int32_t>(); }
+  }
 
   TEST_CASE("sort by axis") {
     int N = 10;

@@ -1,3 +1,5 @@
+#include <cstring>
+#include <limits>
 #include <vector>
 
 #include "doctest.h"
@@ -40,6 +42,12 @@ inline void deserialize(Ctx const& c, std::vector<T>* el) {
       reinterpret_cast<T*>(c.from_ + *reinterpret_cast<cista::offset_t*>(el));
   auto const size = *reinterpret_cast<std::size_t*>(
       reinterpret_cast<uint8_t*>(el) + sizeof(cista::offset_t));
+
+  // cista::deserialize only checks what it reads or writes itself. For plain
+  // elements like int64_t, this is nothing: check the complete range here.
+  if (size != 0U) {
+    c.check_ptr(data, cista::checked_multiplication(size, sizeof(T)));
+  }
 
   for (auto it = data; it != data + size; ++it) {
     cista::deserialize(c, it);
@@ -119,4 +127,35 @@ TEST_CASE("vector tuple test") {
 
   using X = std::vector<char>;
   cista::get<3>(*tuple).~X();
+}
+
+TEST_CASE("std::vector with corrupt size is rejected") {
+  using T = std::vector<std::int64_t>;
+
+  auto buf = cista::byte_buf{};
+  {
+    auto const value = T{1, 2, 3};
+    buf = cista::serialize(value);
+  }
+
+  // The size is stored behind the offset to the first element.
+  auto const with_size = [&](std::size_t const size) {
+    auto copy = buf;
+    std::memcpy(&copy[sizeof(cista::offset_t)], &size, sizeof(size));
+    return copy;
+  };
+
+  // Correct size: accepted, all values are preserved.
+  auto valid = with_size(3U);
+  auto* const vec = cista::deserialize<T>(valid);
+  CHECK((*vec == T{1, 2, 3}));
+  vec->~T();
+
+  // One element more than there is in the buffer: rejected.
+  auto too_long = with_size(4U);
+  CHECK_THROWS(cista::deserialize<T>(too_long));
+
+  // The size in bytes does not fit into std::size_t: rejected.
+  auto overflow = with_size(std::numeric_limits<std::size_t>::max());
+  CHECK_THROWS(cista::deserialize<T>(overflow));
 }

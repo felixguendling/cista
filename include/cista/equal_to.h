@@ -5,6 +5,7 @@
 
 #include "cista/containers/pair.h"
 #include "cista/decay.h"
+#include "cista/hashing.h"
 #include "cista/is_iterable.h"
 #include "cista/reflection/to_tuple.h"
 
@@ -50,7 +51,9 @@ struct equal_to {
   constexpr bool operator()(T const& a, T1 const& b) const {
     using Type = decay_t<T>;
     using Type1 = decay_t<T1>;
-    if constexpr (is_iterable_v<Type> && is_iterable_v<Type1>) {
+    if constexpr (has_seeded_hash_v<Type> && std::is_same_v<Type, Type1>) {
+      return a == b;
+    } else if constexpr (is_iterable_v<Type> && is_iterable_v<Type1>) {
       using std::begin;
       using std::end;
       auto const eq = std::equal(

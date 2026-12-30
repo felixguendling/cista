@@ -10,6 +10,8 @@
 #include "cista/const_iterator.h"
 #include "cista/containers/vector.h"
 #include "cista/gpu_compat.h"
+#include "cista/is_valid_index.h"
+#include "cista/type_traits.h"
 #include "cista/verify.h"
 
 namespace cista {
@@ -177,7 +179,8 @@ struct basic_vecvec {
     CISTA_GPU_COMPAT friend difference_type operator-(basic_bucket const& a,
                                                       basic_bucket const& b) {
       assert(a.map_ == b.map_);
-      return a.i_ - b.i_;
+      return static_cast<difference_type>(to_idx(a.i_)) -
+             static_cast<difference_type>(to_idx(b.i_));
     }
 
   private:
@@ -322,7 +325,8 @@ struct basic_vecvec {
     friend CISTA_GPU_COMPAT difference_type
     operator-(basic_const_bucket const& a, basic_const_bucket const& b) {
       assert(a.map_ == b.map_);
-      return a.i_ - b.i_;
+      return static_cast<difference_type>(to_idx(a.i_)) -
+             static_cast<difference_type>(to_idx(b.i_));
     }
 
   private:
@@ -354,14 +358,12 @@ struct basic_vecvec {
   }
 
   CISTA_GPU_COMPAT const_bucket at(Key const i) const {
-    verify(to_idx(i) < bucket_starts_.size(),
-           "basic_vecvec::at: index out of range");
+    verify(to_idx(i) < size(), "basic_vecvec::at: index out of range");
     return {this, to_idx(i)};
   }
 
   CISTA_GPU_COMPAT bucket at(Key const i) {
-    verify(to_idx(i) < bucket_starts_.size(),
-           "basic_vecvec::at: index out of range");
+    verify(to_idx(i) < size(), "basic_vecvec::at: index out of range");
     return {this, to_idx(i)};
   }
 
@@ -388,9 +390,20 @@ struct basic_vecvec {
     if (bucket_starts_.empty()) {
       bucket_starts_.emplace_back(index_value_type{0U});
     }
-    data_.insert(std::end(data_),  //
-                 std::make_move_iterator(std::begin(bucket)),
-                 std::make_move_iterator(std::end(bucket)));
+    if constexpr (std::is_same_v<std::decay_t<Container>,
+                                 basic_bucket<false>> ||
+                  std::is_same_v<std::decay_t<Container>,
+                                 basic_const_bucket<false>>) {
+      data_.reserve(static_cast<typename DataVec::size_type>(data_.size() +
+                                                             bucket.size()));
+    }
+    if constexpr (is_owning_rvalue_v<Container>) {
+      data_.insert(std::end(data_),  //
+                   std::make_move_iterator(std::begin(bucket)),
+                   std::make_move_iterator(std::end(bucket)));
+    } else {
+      data_.insert(std::end(data_), std::begin(bucket), std::end(bucket));
+    }
     bucket_starts_.emplace_back(static_cast<index_value_type>(data_.size()));
   }
 
@@ -429,6 +442,13 @@ struct basic_vecvec {
     for (auto i = old_size; i < new_size + 1U; ++i) {
       bucket_starts_[i] = data_.size();
     }
+    auto const data_size = static_cast<typename DataVec::size_type>(
+        to_idx(*(std::end(bucket_starts_) - 1)));
+    if constexpr (std::is_default_constructible_v<data_value_type>) {
+      data_.resize(data_size);
+    } else {
+      data_.erase(std::begin(data_) + data_size, std::end(data_));
+    }
   }
 
   CISTA_GPU_COMPAT
@@ -448,6 +468,10 @@ struct basic_vecvec {
   friend const_iterator begin(basic_vecvec const& m) { return m.begin(); }
   CISTA_GPU_COMPAT
   friend const_iterator end(basic_vecvec const& m) { return m.end(); }
+
+  bool cista_is_consistent() const {
+    return is_valid_index(bucket_starts_, data_.size());
+  }
 
   DataVec data_;
   IndexVec bucket_starts_;

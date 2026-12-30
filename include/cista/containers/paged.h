@@ -2,6 +2,7 @@
 
 #include <cinttypes>
 #include <cstring>
+#include <algorithm>
 #include <limits>
 
 #include "cista/bit_counting.h"
@@ -116,10 +117,7 @@ struct paged {
 
   template <typename ItA, typename ItB>
   void copy(page_t const& to, ItA begin, ItB end) {
-    auto const n = static_cast<std::size_t>(std::distance(begin, end));
-    if (n != 0U) {
-      std::memcpy(data(to), &*begin, n * sizeof(value_type));
-    }
+    std::copy(begin, end, data(to));
   }
 
   void clear() {

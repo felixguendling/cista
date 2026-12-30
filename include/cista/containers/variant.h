@@ -7,6 +7,7 @@
 #include <limits>
 #include <type_traits>
 
+#include "cista/construct.h"
 #include "cista/exception.h"
 #include "cista/hashing.h"
 
@@ -83,22 +84,34 @@ struct variant {
   }
 
   variant(variant const& o) : idx_{o.idx_} {
-    o.apply([this](auto&& el) {
-      using Type = std::decay_t<decltype(el)>;
-      new (&storage_) Type(std::forward<decltype(el)>(el));
-    });
+    if (o.valid()) {
+      o.apply([this](auto&& el) {
+        using Type = std::decay_t<decltype(el)>;
+        new (&storage_) Type(std::forward<decltype(el)>(el));
+      });
+    }
   }
   variant(variant&& o) : idx_{o.idx_} {
-    o.apply([this](auto&& el) {
-      using Type = std::decay_t<decltype(el)>;
-      new (&storage_) Type(std::move(el));
-    });
+    if (o.valid()) {
+      o.apply([this](auto&& el) {
+        using Type = std::decay_t<decltype(el)>;
+        new (&storage_) Type(std::move(el));
+      });
+    }
   }
 
   variant& operator=(variant const& o) {
+    if (!o.valid()) {
+      reset();
+      return *this;
+    }
     return o.apply([&](auto&& el) -> variant& { return *this = el; });
   }
   variant& operator=(variant&& o) {
+    if (!o.valid()) {
+      reset();
+      return *this;
+    }
     return o.apply(
         [&](auto&& el) -> variant& { return *this = std::move(el); });
   }
@@ -109,15 +122,16 @@ struct variant {
   variant& operator=(Arg&& arg) {
     if (index_of_type<Arg, T...>() == idx_) {
       apply([&](auto&& el) {
-        if constexpr (std::is_same_v<std::decay_t<decltype(el)>, Arg>) {
-          el = std::move(arg);
+        if constexpr (std::is_same_v<std::decay_t<decltype(el)>,
+                                     std::decay_t<Arg>>) {
+          el = std::forward<Arg>(arg);
         }
       });
       return *this;
     }
     destruct();
     idx_ = static_cast<index_t>(index_of_type<Arg, T...>());
-    new (&storage_) std::decay_t<Arg>{std::forward<Arg>(arg)};
+    new (&storage_) std::decay_t<Arg>(std::forward<Arg>(arg));
     return *this;
   }
 #if _MSVC_LANG >= 202002L || __cplusplus >= 202002L
@@ -133,43 +147,49 @@ struct variant {
 
   friend bool operator==(variant const& a, variant const& b) noexcept {
     return a.idx_ == b.idx_
-               ? apply([](auto&& u, auto&& v) -> bool { return u == v; },
-                       a.idx_, a, b)
+               ? !a.valid() ||
+                     apply([](auto&& u, auto&& v) -> bool { return u == v; },
+                           a.idx_, a, b)
                : false;
   }
 
   friend bool operator!=(variant const& a, variant const& b) noexcept {
     return a.idx_ == b.idx_
-               ? apply([](auto&& u, auto&& v) -> bool { return u != v; },
-                       a.idx_, a, b)
+               ? a.valid() &&
+                     apply([](auto&& u, auto&& v) -> bool { return u != v; },
+                           a.idx_, a, b)
                : true;
   }
 
   friend bool operator<(variant const& a, variant const& b) noexcept {
     return a.idx_ == b.idx_
-               ? apply([](auto&& u, auto&& v) -> bool { return u < v; }, a.idx_,
-                       a, b)
+               ? a.valid() &&
+                     apply([](auto&& u, auto&& v) -> bool { return u < v; },
+                           a.idx_, a, b)
                : a.idx_ < b.idx_;
   }
 
   friend bool operator>(variant const& a, variant const& b) noexcept {
     return a.idx_ == b.idx_
-               ? apply([](auto&& u, auto&& v) -> bool { return u > v; }, a.idx_,
-                       a, b)
+               ? a.valid() &&
+                     apply([](auto&& u, auto&& v) -> bool { return u > v; },
+                           a.idx_, a, b)
                : a.idx_ > b.idx_;
   }
 
   friend bool operator<=(variant const& a, variant const& b) noexcept {
     return a.idx_ == b.idx_
-               ? apply([](auto&& u, auto&& v) -> bool { return u <= v; },
-                       a.idx_, a, b)
+               ? !a.valid() ||
+                     apply([](auto&& u, auto&& v) -> bool { return u <= v; },
+                           a.idx_, a, b)
                : a.idx_ <= b.idx_;
   }
 
   friend bool operator>=(variant const& a, variant const& b) noexcept {
     return a.idx_ == b.idx_
-               ? apply([](auto&& u, auto&& v) -> bool { return u >= v; },
-                       a.idx_, a, b)
+               ? !a.valid() ||
+                     apply([](auto&& u, auto&& v) -> bool { return u >= v; },
+                           a.idx_, a, b)
                : a.idx_ >= b.idx_;
   }
 
@@ -178,8 +198,8 @@ struct variant {
     static_assert(index_of_type<Arg, T...>() != TYPE_NOT_FOUND);
     destruct();
     idx_ = static_cast<index_t>(index_of_type<Arg, T...>());
-    return *(new (&storage_)
-                 std::decay_t<Arg>{std::forward<CtorArgs>(ctor_args)...});
+    return *construct_in_place<std::decay_t<Arg>>(
+        &storage_, std::forward<CtorArgs>(ctor_args)...);
   }
 
   template <std::size_t I, typename... CtorArgs>
@@ -187,25 +207,32 @@ struct variant {
     static_assert(I < sizeof...(T));
     destruct();
     idx_ = I;
-    return *(new (&storage_) std::decay_t<type_at_index_t<I, T...>>{
-        std::forward<CtorArgs>(ctor_args)...});
+    return *construct_in_place<std::decay_t<type_at_index_t<I, T...>>>(
+        &storage_, std::forward<CtorArgs>(ctor_args)...);
   }
 
   constexpr std::size_t index() const noexcept { return idx_; }
 
   void swap(variant& o) {
     if (idx_ == o.idx_) {
-      apply(
-          [](auto&& a, auto&& b) {
-            using std::swap;
-            swap(a, b);
-          },
-          idx_, *this, o);
+      if (valid()) {
+        apply(
+            [](auto&& a, auto&& b) {
+              using std::swap;
+              swap(a, b);
+            },
+            idx_, *this, o);
+      }
     } else {
       variant tmp{std::move(o)};
       o = std::move(*this);
       *this = std::move(tmp);
     }
+  }
+
+  void reset() {
+    destruct();
+    idx_ = NO_VALUE;
   }
 
   constexpr void destruct() {
@@ -347,6 +374,9 @@ struct variant {
   }
 
   hash_t hash() const noexcept {
+    if (!valid()) {
+      return hashing<std::size_t>{}(index(), BASE_HASH);
+    }
     return apply([&](auto&& val) {
       auto const idx = index();
       auto h = hashing<decltype(idx)>{}(idx, BASE_HASH);

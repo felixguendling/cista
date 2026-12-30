@@ -5,6 +5,7 @@
 #include <type_traits>
 
 #include "cista/containers/vector.h"
+#include "cista/is_valid_index.h"
 #include "cista/strong.h"
 
 namespace cista {
@@ -91,11 +92,12 @@ struct fws_multimap_iterator {
   }
 
   fws_multimap_iterator operator-(int const n) const {
-    return {map_, index_ + static_cast<index_t>(n)};
+    return {map_, index_ - static_cast<index_t>(n)};
   }
 
   int operator-(fws_multimap_iterator const& o) const {
-    return index_ - o.index_;
+    return static_cast<difference_type>(to_idx(index_)) -
+           static_cast<difference_type>(to_idx(o.index_));
   }
 
   value_type& operator[](int const n) const { return {map_, index_ + n}; }
@@ -182,7 +184,10 @@ struct fws_multimap {
   }
 
   iterator begin() const { return {*this, 0}; }
-  iterator end() const { return {*this, index_.size() - 1}; }
+  iterator end() const {
+    return {*this,
+            static_cast<index_t>(index_.empty() ? 0U : index_.size() - 1U)};
+  }
 
   iterator cbegin() const { return begin(); }
   iterator cend() const { return end(); }
@@ -193,6 +198,10 @@ struct fws_multimap {
   std::size_t index_size() const { return index_.size(); }
   std::size_t data_size() const { return data_.size(); }
   bool finished() const { return complete_; }
+
+  bool cista_is_consistent() const {
+    return is_valid_index(index_, data_.size());
+  }
 
   DataVec data_;
   IndexVec index_;
