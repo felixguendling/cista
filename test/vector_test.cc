@@ -407,6 +407,25 @@ TEST_CASE("offset vector move preserves non owning source") {
   CHECK(moved[2] == 3U);
 }
 
+TEST_CASE("serialize into a reserved buffer") {
+  // 100 integers, saved into a buffer that has enough memory from the start.
+  auto v = cista::offset::vector<std::uint64_t>{};
+  v.resize(100U, 7U);
+  auto const expected = cista::serialize(v);
+
+  auto buf = cista::buf{};
+  buf.reserve(expected.size());
+  auto const* const memory = buf.buf_.data();
+  cista::serialize(buf, v);
+
+  // Reserved memory is not content: the data starts at the beginning, exactly
+  // as without reserve.
+  CHECK(buf.buf_ == expected);
+
+  // The buffer did not have to grow, so its memory is still the same.
+  CHECK(buf.buf_.data() == memory);
+}
+
 #ifndef CISTA_TEST_NO_RAW_SERIALIZATION
 TEST_CASE("to_vec") {
   namespace data = cista::raw;

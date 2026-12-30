@@ -5,8 +5,8 @@
 #include <memory>
 #include <vector>
 
+#include "cista/checksum.h"
 #include "cista/force_inline.h"
-#include "cista/hash.h"
 #include "cista/offset_t.h"
 #include "cista/serialized_size.h"
 #include "cista/verify.h"
@@ -26,7 +26,7 @@ struct buf {
   std::uint8_t* base() noexcept { return &buf_[0U]; }
 
   std::uint64_t checksum(offset_t const start = 0U) const noexcept {
-    return hash(std::string_view{
+    return cista::checksum(std::string_view{
         reinterpret_cast<char const*>(&buf_[static_cast<std::size_t>(start)]),
         buf_.size() - static_cast<std::size_t>(start)});
   }
@@ -70,6 +70,7 @@ struct buf {
   }
   std::size_t size() const noexcept { return buf_.size(); }
   void reset() { buf_.resize(0U); }
+  void reserve(std::size_t const num_bytes) { buf_.reserve(num_bytes); }
 
   Buf buf_;
 };

@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "cista/aligned_alloc.h"
+#include "cista/checksum.h"
 #include "cista/cista_member_offset.h"
 #include "cista/containers.h"
 #include "cista/decay.h"
@@ -802,7 +803,7 @@ void check(std::uint8_t const* const from, std::uint8_t const* const to) {
   if constexpr ((Mode & mode::WITH_INTEGRITY) == mode::WITH_INTEGRITY) {
     verify(convert_endian<Mode>(*reinterpret_cast<std::uint64_t const*>(
                from + integrity_start(Mode))) ==
-               hash(std::string_view{
+               checksum(std::string_view{
                    reinterpret_cast<char const*>(from + data_start(Mode)),
                    static_cast<std::size_t>(to - from - data_start(Mode))}),
            "invalid checksum");

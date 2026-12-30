@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 3.8)
 
-if (NOT DEFINED PROJECT_NAME AND CISTA_HASH STREQUAL "FNV1A")
+if (NOT DEFINED PROJECT_NAME AND
+    (CISTA_HASH STREQUAL "WYHASH" OR CISTA_HASH STREQUAL "FNV1A"))
   set(CISTA_INSTALL ON)
 endif()
 
@@ -50,13 +51,13 @@ option(CISTA_COVERAGE "generate coverage report" OFF)
 option(CISTA_GENERATE_TO_TUPLE "generate include/cista/reflection/to_tuple.h" OFF)
 option(CISTA_USE_MIMALLOC "compile with mimalloc support" OFF)
 option(CISTA_64BIT_OFFSET "64bit cista::offset_t on 32bit platforms to exchange buffers with 64bit programs" OFF)
-set(CISTA_HASH "FNV1A" CACHE STRING "Options: FNV1A XXH3 WYHASH WYHASH_FASTEST")
+set(CISTA_HASH "WYHASH" CACHE STRING "Options: FNV1A XXH3 WYHASH WYHASH_FASTEST")
 
 add_library(cista INTERFACE)
 if (CISTA_HASH STREQUAL "XXH3")
   add_subdirectory(tools/xxh3)
   target_link_libraries(cista INTERFACE xxh3)
-elseif(CISTA_HASH STREQUAL "WYHASH" OR CISTA_HASH STREQUAL "WYHASH_FASTEST")
+elseif(CISTA_HASH STREQUAL "WYHASH_FASTEST")
   add_subdirectory(tools/wyhash)
   target_link_libraries(cista INTERFACE wyhash)
 endif()

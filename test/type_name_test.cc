@@ -25,8 +25,8 @@ TEST_CASE("canonicalize type name test") {
   CHECK(clang == gcc);
   CHECK(clang == msvc);
 
-  CHECK(13128622470683179033ULL == cista::hash(msvc));
-  CHECK(13128622470683179033ULL == cista::hash(clang));
-  CHECK(13128622470683179033ULL == cista::hash(gcc));
+  CHECK(17436955690225210940ULL == cista::hash(msvc));
+  CHECK(17436955690225210940ULL == cista::hash(clang));
+  CHECK(17436955690225210940ULL == cista::hash(gcc));
 }
 #endif

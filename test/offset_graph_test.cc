@@ -13,11 +13,11 @@
 namespace data = cista::offset;
 
 constexpr auto const CHECKSUM_INTEGRITY_AND_VERSION =
-    sizeof(cista::offset_t) == 4 ? 13257487024504530042ULL
-                                 : 10074751584048131577ULL;
+    sizeof(cista::offset_t) == 4 ? 1033633453462939477ULL
+                                 : 15939323131069756410ULL;
 constexpr auto const CHECKSUM_BIG_ENDIAN = sizeof(cista::offset_t) == 4
-                                               ? 10431175430539852062ULL
-                                               : 14201103843034132153ULL;
+                                               ? 4612867929110897577ULL
+                                               : 14850475721600641577ULL;
 
 namespace graphns::offset {
 
