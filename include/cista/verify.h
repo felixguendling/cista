@@ -8,9 +8,17 @@
 
 namespace cista {
 
+namespace detail {
+
+[[noreturn]] inline void throw_verify_failed(char const* msg) {
+  throw_exception(cista_exception{msg});
+}
+
+}  // namespace detail
+
 inline void verify(bool const condition, char const* msg) {
   if (!condition) {
-    throw_exception(cista_exception{msg});
+    detail::throw_verify_failed(msg);
   }
 }
 
