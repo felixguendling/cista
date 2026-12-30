@@ -250,10 +250,10 @@ TEST_CASE("mmap_vec reserve does not change the size of the file") {
 TEST_CASE("mmap_vec throws if the size type is exhausted") {
   using vec_t = cista::basic_mmap_vec<std::uint16_t, std::uint8_t>;
   constexpr auto const FILENAME = "mmap_vec_exhausted.bin";
-  auto const open = []() {
+  auto const open = [&]() {
     return vec_t{cista::mmap{FILENAME, cista::mmap::protection::MODIFY}};
   };
-  auto const write_elements = [](std::size_t const n) {
+  auto const write_elements = [&](std::size_t const n) {
     auto m = cista::mmap{FILENAME, cista::mmap::protection::WRITE};
     m.resize(n * sizeof(std::uint16_t));
     std::memset(m.data(), 1, m.size());
