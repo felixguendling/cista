@@ -1,7 +1,9 @@
 #include "doctest.h"
 
 #include <any>
+#include <optional>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -126,4 +128,51 @@ TEST_CASE("optional copies a vector of any") {
   CHECK(a->size() == 3U);
   CHECK(b->size() == 3U);
   CHECK(c->size() == 3U);
+}
+
+// Same rules as std::optional: the values are compared, and an empty optional
+// is less than every value.
+TEST_CASE("optional comparison") {
+  auto const empty = cista::optional<int>{};
+  auto const one = cista::optional<int>{1};
+  auto const two = cista::optional<int>{2};
+
+  // Both have a value, but not the same.
+  CHECK(!(one == two));
+  CHECK(one != two);
+  CHECK(one < two);
+  CHECK(one <= two);
+  CHECK(two > one);
+  CHECK(two >= one);
+
+  // Same value.
+  auto const also_one = one;
+  CHECK(one == also_one);
+  CHECK(!(one != also_one));
+  CHECK(!(one < also_one));
+  CHECK(one <= also_one);
+  CHECK(one >= also_one);
+
+  // Empty compared to a value and to another empty one.
+  CHECK(empty != one);
+  CHECK(empty < one);
+  CHECK(empty <= one);
+  CHECK(!(empty > one));
+  CHECK(!(empty >= one));
+  CHECK(empty == cista::optional<int>{});
+  CHECK(empty <= cista::optional<int>{});
+  CHECK(!(empty < cista::optional<int>{}));
+
+  // Compared to a plain value and to nullopt.
+  CHECK(two == 2);
+  CHECK(two != 1);
+  CHECK(1 < two);
+  CHECK(empty == std::nullopt);
+  CHECK(two != std::nullopt);
+
+  // The conversion to bool tells if there is a value. It is explicit: otherwise
+  // the number 1 (= has a value) could be used instead of the value.
+  CHECK(static_cast<bool>(two));
+  CHECK(!empty);
+  CHECK(!std::is_convertible_v<cista::optional<int>, bool>);
 }

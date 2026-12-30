@@ -87,7 +87,7 @@ struct optional {
   }
 
   bool has_value() const noexcept { return valid_; }
-  operator bool() const noexcept { return valid_; }
+  explicit operator bool() const noexcept { return valid_; }
 
   T* operator->() noexcept { return reinterpret_cast<T*>(&storage_[0]); }
   T const* operator->() const noexcept {
@@ -97,6 +97,23 @@ struct optional {
   T& operator*() noexcept { return *reinterpret_cast<T*>(&storage_[0]); }
   T const& operator*() const noexcept {
     return *reinterpret_cast<T const*>(&storage_[0]);
+  }
+
+  friend bool operator==(optional const& a, optional const& b) {
+    return a.valid_ == b.valid_ && (!a.valid_ || *a == *b);
+  }
+  friend bool operator!=(optional const& a, optional const& b) {
+    return !(a == b);
+  }
+  friend bool operator<(optional const& a, optional const& b) {
+    return b.valid_ && (!a.valid_ || *a < *b);
+  }
+  friend bool operator<=(optional const& a, optional const& b) {
+    return !a.valid_ || (b.valid_ && *a <= *b);
+  }
+  friend bool operator>(optional const& a, optional const& b) { return b < a; }
+  friend bool operator>=(optional const& a, optional const& b) {
+    return b <= a;
   }
 
   bool valid_{false};
