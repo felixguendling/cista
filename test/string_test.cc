@@ -525,3 +525,40 @@ TEST_CASE("assign a part of a short string view to itself") {
   l = l.view().substr(1U);
   CHECK(l.view() == std::string_view{LONG_STR}.substr(1U));
 }
+
+// Short strings (up to 15 characters) are stored inline without their length:
+// they end at the first zero. So a short string that contains a zero has to be
+// stored like a long one.
+TEST_CASE("short string with a zero inside") {
+  auto const a = std::string{"a\0b", 3U};
+  auto const b = std::string{"a\0c", 3U};
+
+  auto s = string{a};
+  CHECK(!s.is_short());
+  CHECK(s.size() == 3U);
+  CHECK(s.view() == a);
+  CHECK(s != string{b});
+  CHECK(cista::hashing<string>{}(s) != cista::hashing<string>{}(string{b}));
+
+  // Copy and move.
+  auto const copy = s;
+  CHECK(copy.view() == a);
+  auto const moved = std::move(s);
+  CHECK(moved.view() == a);
+
+  // A zero at the end is part of the string, too.
+  CHECK(string{std::string_view{"ab\0", 3U}}.size() == 3U);
+
+  // A view refers to the original characters.
+  auto const v = cista::raw::string_view{a};
+  CHECK(v.view() == a);
+  CHECK(v.data() == a.data());
+
+  // Without a zero, short strings are still stored inline.
+  CHECK(string{"ab"}.is_short());
+
+  // Save and load.
+  auto const x = cista::offset::string{a};
+  auto buf = cista::serialize(x);
+  CHECK(cista::deserialize<cista::offset::string>(buf)->view() == a);
+}

@@ -96,6 +96,11 @@ struct generic_string {
 
   static constexpr msize_t short_length_limit = 15U / sizeof(CharT);
 
+  static bool fits_inline(CharT const* str, msize_t const len) noexcept {
+    return len <= short_length_limit &&
+           std::char_traits<CharT>::find(str, len, CharT(0)) == nullptr;
+  }
+
   void set_owning(CharT const* str, msize_t const len) {
     auto const capacity = is_short() ? short_length_limit : h_.size_;
     if (str != nullptr && std::less<CharT const*>{}(str, data() + capacity) &&
@@ -107,7 +112,7 @@ struct generic_string {
     if (str == nullptr || len == 0U) {
       return;
     }
-    s_.is_short_ = (len <= short_length_limit);
+    s_.is_short_ = fits_inline(str, len);
     if (s_.is_short_) {
       std::memcpy(s_.s_, str, len * sizeof(CharT));
       for (auto i = len; i < short_length_limit; ++i) {
@@ -135,7 +140,7 @@ struct generic_string {
   void set_non_owning(CharT const* str) { set_non_owning(str, mstrlen(str)); }
 
   void set_non_owning(CharT const* str, msize_t const len) {
-    if (str == nullptr || len <= short_length_limit) {
+    if (str == nullptr || fits_inline(str, len)) {
       return set_owning(str, len);
     }
 
