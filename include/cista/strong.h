@@ -12,6 +12,8 @@ namespace cista {
 
 template <typename T, typename Tag>
 struct strong {
+  static_assert(std::is_arithmetic_v<T>);
+
   using value_t = T;
 
   constexpr strong() = default;
