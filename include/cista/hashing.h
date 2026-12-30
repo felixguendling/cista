@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <optional>
 #include <string>
@@ -119,6 +120,12 @@ struct hashing {
       return el.size() == 0U
                  ? hash_combine(seed, 4103837467515670910ULL)
                  : hash(std::string_view{&(*begin(el)), el.size()}, seed);
+    } else if constexpr (std::is_floating_point_v<Type>) {
+      // -0.0 + 0.0 = 0.0: equal values need the same hash
+      auto const x = static_cast<double>(el) + 0.0;
+      auto bits = std::uint64_t{0U};
+      std::memcpy(&bits, &x, sizeof(x));
+      return hash_combine(seed, wyhash::mix(bits, wyhash::kSecret0));
     } else if constexpr (std::is_signed_v<Type>) {
       return hash_combine(seed, static_cast<std::int64_t>(el));
     } else if constexpr (std::is_scalar_v<Type>) {
