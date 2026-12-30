@@ -479,9 +479,7 @@ void serialize(Ctx& c, std::chrono::time_point<Clock, Dur> const* origin,
 template <typename Ctx, typename Vec, typename Key>
 void serialize(Ctx& c, basic_bitvec<Vec, Key> const* origin,
                offset_t const pos) {
-  using Type = basic_bitvec<Vec, Key>;
-  serialize_members(c, origin, pos, &origin->blocks_);
-  c.write(pos + cista_member_offset(Type, size_), origin->size_);
+  serialize_members(c, origin, pos, &origin->size_, &origin->blocks_);
 }
 
 template <typename Ctx, std::size_t Size>
@@ -1232,6 +1230,11 @@ void recurse(Ctx&, hash_storage<T, Ptr, GetKey, GetValue, Hash, Eq>* el,
       fn(entries + i);
     }
   }
+}
+
+template <typename Ctx, typename Vec, typename Key>
+void convert_endian_and_ptr(Ctx const& c, basic_bitvec<Vec, Key>* el) {
+  c.convert_endian(el->size_);
 }
 
 // --- BITSET<SIZE> ---

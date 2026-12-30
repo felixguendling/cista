@@ -9,6 +9,7 @@
 #else
 #include "cista/containers/bitvec.h"
 #include "cista/containers/hash_set.h"
+#include "cista/serialization.h"
 #endif
 
 void set(std::vector<bool>& v, std::string_view s) {
@@ -290,4 +291,20 @@ TEST_CASE("bitvec as hash key distinguishes sizes") {
   CHECK(s.size() == 5U);
   CHECK(s.find(bitvec{"000"}) != s.end());
   CHECK(s.find(bitvec{"0000"}) == s.end());
+}
+
+// The number of bits is stored in the requested byte order, like the size of
+// the vector of blocks. 65 bits are the bytes 0, 0, 0, 65 and use two blocks.
+TEST_CASE("bitvec big endian") {
+  using cista::offset::bitvec;
+  constexpr auto const kMode = cista::mode::SERIALIZE_BIG_ENDIAN;
+
+  auto b = bitvec{65U};
+  b.set(0U, true);
+  b.set(64U, true);
+  auto buf = cista::serialize<kMode>(b);
+
+  auto const* size = buf.data() + offsetof(bitvec, size_);
+  CHECK(cista::byte_buf(size, size + 4U) == cista::byte_buf{0U, 0U, 0U, 65U});
+  CHECK(*cista::deserialize<bitvec, kMode>(buf) == b);
 }
