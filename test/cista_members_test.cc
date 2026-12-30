@@ -5,6 +5,7 @@
 #ifdef SINGLE_HEADER
 #include "cista.h"
 #else
+#include "cista/containers/string.h"
 #include "cista/reflection/for_each_field.h"
 #include "cista/reflection/printable.h"
 #include "cista/serialization.h"
@@ -106,3 +107,56 @@ TEST_CASE("cista_members serialization") {
 #endif
 
 }  // namespace cista_members_printable
+
+namespace cista_members_c_array {
+
+namespace data = cista::offset;
+
+struct c_arrays {
+  auto cista_members() { return std::tie(numbers_, names_, x_); }
+  int numbers_[3]{};
+  data::string names_[2]{};
+  int x_{0};
+};
+
+// Saves and loads a struct with C arrays. The strings are too long to be stored
+// inside the string object: their pointers have to be found inside the array.
+// Returns the saved bytes.
+template <cista::mode Mode>
+cista::byte_buf check_save_and_load() {
+  auto in = c_arrays{};
+  in.numbers_[0] = 1;
+  in.numbers_[2] = 3;
+  in.names_[0] = data::string{"first string on the heap"};
+  in.names_[1] = data::string{"second string on the heap"};
+  in.x_ = 4;
+  auto const saved = cista::serialize<Mode>(in);
+
+  auto buf = saved;
+  auto const& out = *cista::deserialize<c_arrays, Mode>(buf);
+  CHECK(out.numbers_[0] == 1);
+  CHECK(out.numbers_[1] == 0);
+  CHECK(out.numbers_[2] == 3);
+  CHECK(out.names_[0] == "first string on the heap");
+  CHECK(out.names_[1] == "second string on the heap");
+  CHECK(out.x_ == 4);
+  return saved;
+}
+
+TEST_CASE("cista_members with C arrays") {
+  constexpr auto const kMode =
+      cista::mode::WITH_STATIC_VERSION | cista::mode::DEEP_CHECK;
+  check_save_and_load<kMode>();
+
+  // Big endian: numbers_[2] = 3 is saved as 0, 0, 0, 3 on every machine.
+  constexpr auto const kBigEndian = kMode | cista::mode::SERIALIZE_BIG_ENDIAN;
+  auto const saved = check_save_and_load<kBigEndian>();
+  auto const pos =
+      static_cast<std::size_t>(cista::data_start(kBigEndian) +
+                               cista_member_offset(c_arrays, numbers_)) +
+      2U * sizeof(int);
+  CHECK(saved[pos] == 0U);
+  CHECK(saved[pos + 3U] == 3U);
+}
+
+}  // namespace cista_members_c_array

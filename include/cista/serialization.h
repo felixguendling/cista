@@ -42,7 +42,7 @@ inline char type_id{};
 template <typename T>
 inline constexpr auto const has_byte_order_v =
     sizeof(T) != 1U &&
-    (std::numeric_limits<T>::is_integer || std::is_enum_v<T> ||
+    (std::is_integral_v<T> || std::is_enum_v<T> ||
      ((std::is_floating_point_v<T> || is_strong_v<T>) && sizeof(T) <= 8U));
 
 template <typename T>
