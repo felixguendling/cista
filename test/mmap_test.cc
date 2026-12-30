@@ -244,6 +244,60 @@ TEST_CASE("mmap_vec reserve does not change the size of the file") {
   CHECK(std::remove(FILENAME) == 0);
 }
 
+// A vector with an 8 bit size type can have 255 elements. Adding more must
+// throw before the file is resized: a size that starts at 0 again cuts off the
+// file.
+TEST_CASE("mmap_vec throws if the size type is exhausted") {
+  using vec_t = cista::basic_mmap_vec<std::uint16_t, std::uint8_t>;
+  constexpr auto const FILENAME = "mmap_vec_exhausted.bin";
+  auto const open = []() {
+    return vec_t{cista::mmap{FILENAME, cista::mmap::protection::MODIFY}};
+  };
+  auto const write_elements = [](std::size_t const n) {
+    auto m = cista::mmap{FILENAME, cista::mmap::protection::WRITE};
+    m.resize(n * sizeof(std::uint16_t));
+    std::memset(m.data(), 1, m.size());
+  };
+
+  // 253 elements: there is space for exactly two more.
+  write_elements(253U);
+  {
+    auto v = open();
+    auto const three = std::vector<std::uint16_t>{7U, 8U, 9U};
+    CHECK_THROWS(v.insert(v.end(), three.begin(), three.end()));
+    CHECK(v.size() == 253U);
+
+    v.insert(v.end(), three.begin(), three.begin() + 2);
+    CHECK(v.size() == 255U);
+
+    CHECK_THROWS(v.push_back(9U));
+    CHECK_THROWS(v.emplace_back(std::uint16_t{9U}));
+    CHECK_THROWS(v.insert(v.end(), std::uint16_t{9U}));
+    CHECK_THROWS(v.insert(v.end(), three.begin(), three.begin() + 1));
+    auto in = std::istringstream{"9"};
+    CHECK_THROWS(v.insert(v.end(), std::istream_iterator<std::uint16_t>{in},
+                          std::istream_iterator<std::uint16_t>{}));
+    CHECK(v.size() == 255U);
+  }
+
+  // Everything that was added before is still in the file.
+  CHECK(std::filesystem::file_size(FILENAME) == 255U * sizeof(std::uint16_t));
+  {
+    auto const v = open();
+    CHECK(v.size() == 255U);
+    CHECK(v[0U] == 0x0101U);
+    CHECK(v[253U] == 7U);
+    CHECK(v[254U] == 8U);
+  }
+
+  // A file with 256 elements can't be opened and isn't changed.
+  write_elements(256U);
+  CHECK_THROWS(open());
+  CHECK(std::filesystem::file_size(FILENAME) == 256U * sizeof(std::uint16_t));
+
+  CHECK(std::remove(FILENAME) == 0);
+}
+
 // The mapping has a size of 8 bytes (next power of two), 5 are used. The
 // assignment has to close the old file: its size is 5 afterwards and it can be
 // removed (Windows: only if it is not open anymore).

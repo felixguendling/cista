@@ -2,6 +2,7 @@
 
 #include <cassert>
 
+#include "cista/is_valid_index.h"
 #include "cista/mmap.h"
 #include "cista/strong.h"
 
@@ -24,19 +25,19 @@ struct basic_mmap_vec {
 
   explicit basic_mmap_vec(cista::mmap mmap)
       : mmap_{std::move(mmap)},
-        used_size_{static_cast<size_type>(mmap_.size() / sizeof(T))} {}
+        used_size_{to_index<size_type>(mmap_.size() / sizeof(T))} {}
 
   void push_back(T const& t) {
     auto const copy = t;
+    mmap_.resize(sizeof(T) * to_index<size_type>(used_size_, 1U));
+    data()[used_size_] = copy;
     ++used_size_;
-    mmap_.resize(sizeof(T) * used_size_);
-    (*this)[Key{used_size_ - 1U}] = copy;
   }
 
   template <typename... Args>
   T& emplace_back(Args&&... el) {
     auto val = T{std::forward<Args>(el)...};
-    mmap_.resize(sizeof(T) * (used_size_ + 1U));
+    mmap_.resize(sizeof(T) * to_index<size_type>(used_size_, 1U));
     new (data() + used_size_) T(std::move(val));
     T* ptr = data() + used_size_;
     ++used_size_;
@@ -128,7 +129,7 @@ struct basic_mmap_vec {
     auto const old_size = used_size_;
 
     for (; !(first == last); ++first) {
-      mmap_.resize(sizeof(T) * (used_size_ + 1U));
+      mmap_.resize(sizeof(T) * to_index<size_type>(used_size_, 1U));
       new (data() + used_size_) T{std::forward<decltype(*first)>(*first)};
       ++used_size_;
     }
@@ -145,8 +146,10 @@ struct basic_mmap_vec {
     }
 
     auto const pos_idx = pos - begin();
-    auto const new_count = static_cast<size_type>(std::distance(first, last));
-    mmap_.resize(sizeof(T) * (used_size_ + new_count));
+    auto const new_count = std::distance(first, last);
+    auto const new_size =
+        to_index<size_type>(used_size_, static_cast<std::uint64_t>(new_count));
+    mmap_.resize(sizeof(T) * new_size);
     pos = begin() + pos_idx;
 
     for (auto src_last = end() - 1, dest_last = end() + new_count - 1;
@@ -166,7 +169,7 @@ struct basic_mmap_vec {
       }
     }
 
-    used_size_ += new_count;
+    used_size_ = new_size;
 
     return pos;
   }
