@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <complex>
 #include <cstring>
 #include <algorithm>
 #include <limits>
@@ -481,6 +482,15 @@ template <typename Ctx, typename Vec, typename Key>
 void serialize(Ctx& c, basic_bitvec<Vec, Key> const* origin,
                offset_t const pos) {
   serialize_members(c, origin, pos, &origin->size_, &origin->blocks_);
+}
+
+template <typename Ctx, typename T>
+CISTA_FORCE_INLINE void serialize(Ctx& c, std::complex<T> const* origin,
+                                  offset_t const pos) {
+  static_assert(sizeof(std::complex<T>) == 2U * sizeof(T));
+  auto const* const parts = reinterpret_cast<T const*>(origin);
+  serialize(c, &parts[0], pos);
+  serialize(c, &parts[1], pos + static_cast<offset_t>(sizeof(T)));
 }
 
 template <typename Ctx, std::size_t Size>
@@ -1345,6 +1355,14 @@ template <typename Ctx, typename Rep, typename Period>
 CISTA_FORCE_INLINE void convert_endian_and_ptr(
     Ctx const& c, std::chrono::duration<Rep, Period>* el) {
   c.convert_endian(*reinterpret_cast<Rep*>(el));
+}
+
+// --- COMPLEX<T> ---
+template <typename Ctx, typename T, typename Fn>
+CISTA_FORCE_INLINE void recurse(Ctx&, std::complex<T>* el, Fn&& fn) {
+  auto* const parts = reinterpret_cast<T*>(el);
+  fn(&parts[0]);
+  fn(&parts[1]);
 }
 
 template <typename Ctx, typename Rep, typename Period, typename Fn>
