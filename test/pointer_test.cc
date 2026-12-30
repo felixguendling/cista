@@ -30,16 +30,19 @@ TEST_CASE("pointer serialization") {
 // Two pointers refer to the value of the unique_ptr: `before_` is saved before
 // the unique_ptr (the position of the value is not known yet), `after_` is
 // saved after it. `dangling_` refers to a value that is not part of the
-// serialized data, `null_` to nothing.
+// serialized data, `null_` to nothing. `to_first_` refers to the value of
+// `first_`, which is saved before any pointer.
 template <template <typename> typename Ptr, typename UniquePtr,
           cista::mode Mode>
 void check_pointers() {
   struct serialize_me {
+    UniquePtr first_;
     Ptr<int> before_{nullptr};
     UniquePtr i_;
     Ptr<int> after_{nullptr};
     Ptr<int> dangling_{nullptr};
     Ptr<int> null_{nullptr};
+    Ptr<int> to_first_{nullptr};
   };
 
   cista::byte_buf buf;
@@ -51,6 +54,8 @@ void check_pointers() {
     obj.before_ = obj.i_.get();
     obj.after_ = obj.i_.get();
     obj.dangling_ = &not_serialized;
+    obj.first_ = UniquePtr{new int{76}, true};
+    obj.to_first_ = obj.first_.get();
     buf = cista::serialize<Mode>(obj);
   }  // EOL obj
 
@@ -60,6 +65,8 @@ void check_pointers() {
   CHECK(*deserialized->i_.get() == 77);
   CHECK(deserialized->before_ == deserialized->i_.get());
   CHECK(deserialized->after_ == deserialized->i_.get());
+  CHECK(*deserialized->first_.get() == 76);
+  CHECK(deserialized->to_first_ == deserialized->first_.get());
 
   // There's nothing in the buffer the dangling pointer could refer to: it is
   // saved as nullptr (and not as an address of the program that saved it).

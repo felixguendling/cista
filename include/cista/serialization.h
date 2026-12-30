@@ -155,9 +155,11 @@ struct serialization_context {
       write(pos, convert_endian<MODE>(NULLPTR_OFFSET));
       return true;
     }
-    if (add_pending) {
-      pending_.emplace_back(pending_offset{ptr_cast(ptr), pos});
-      return true;
+    if (!has_pointers_) {
+      has_pointers_ = true;
+      for (auto const& o : objects_) {
+        offsets_.emplace(o.origin_ptr_, o.pos_);
+      }
     }
     if (auto const it = offsets_.find(ptr_cast(ptr)); it != end(offsets_)) {
       write(pos, convert_endian<MODE>(it->second - pos));
@@ -167,7 +169,19 @@ struct serialization_context {
       write(pos, convert_endian<MODE>(*offset - pos));
       return true;
     }
+    if (add_pending) {
+      pending_.emplace_back(pending_offset{ptr_cast(ptr), pos});
+      return true;
+    }
     return false;
+  }
+
+  CISTA_FORCE_INLINE void add_object(void const* ptr, offset_t const pos) {
+    if (has_pointers_) {
+      offsets_.emplace(ptr, pos);
+    } else {
+      objects_.emplace_back(pending_offset{ptr, pos});
+    }
   }
 
   template <typename Ptr>
@@ -193,6 +207,7 @@ struct serialization_context {
   std::map<void const*, vector_range> vector_ranges_;
   std::vector<pending_offset> objects_;
   std::vector<pending_offset> pending_;
+  bool has_pointers_{false};
   Target& t_;
 };
 
@@ -230,7 +245,7 @@ CISTA_FORCE_INLINE void serialize(Ctx& c, T const* origin, offset_t const pos) {
   } else if constexpr (is_pointer_v<Type>) {
     c.resolve_pointer(*origin, pos);
   } else if constexpr (is_indexed_v<Type>) {
-    c.objects_.emplace_back(pending_offset{origin, pos});
+    c.add_object(origin, pos);
     serialize(c, static_cast<typename Type::value_type const*>(origin), pos);
   } else if constexpr (!std::is_scalar_v<Type>) {
     static_assert(to_tuple_works_v<Type>, "Please implement custom serializer");
@@ -406,7 +421,7 @@ void serialize(Ctx& c, basic_unique_ptr<T, Ptr> const* origin,
   c.write(pos + cista_member_offset(Type, self_allocated_), false);
 
   if (origin->el_ != nullptr) {
-    c.objects_.emplace_back(pending_offset{ptr_cast(origin->el_), start});
+    c.add_object(ptr_cast(origin->el_), start);
     serialize(c, ptr_cast(origin->el_), start);
   }
 }
@@ -610,11 +625,6 @@ void serialize(Target& t, T& value) {
             c.write(&value, serialized_size<T>(),
                     std::alignment_of_v<decay_t<decltype(value)>>));
 
-  if (!c.pending_.empty()) {
-    for (auto const& o : c.objects_) {
-      c.offsets_.emplace(o.origin_ptr_, o.pos_);
-    }
-  }
   for (auto& p : c.pending_) {
     if (!c.resolve_pointer(p.origin_ptr_, p.pos_, false)) {
       c.write(p.pos_, convert_endian<Mode>(NULLPTR_OFFSET));
