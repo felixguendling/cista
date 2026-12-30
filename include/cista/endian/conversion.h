@@ -1,5 +1,9 @@
 #pragma once
 
+#include <cstdint>
+#include <cstring>
+#include <type_traits>
+
 #include "cista/endian/detection.h"
 #include "cista/mode.h"
 
@@ -74,6 +78,17 @@ constexpr T convert_endian(T t) noexcept {
   } else {
     return t;
   }
+}
+
+template <mode Mode, typename T>
+auto convert_endian_bits(T const& t) noexcept {
+  using Bits = std::conditional_t<
+      sizeof(T) == 2U, std::uint16_t,
+      std::conditional_t<sizeof(T) == 4U, std::uint32_t, std::uint64_t>>;
+  static_assert(sizeof(T) == sizeof(Bits));
+  auto bits = Bits{};
+  std::memcpy(&bits, &t, sizeof(T));
+  return convert_endian<Mode>(bits);
 }
 
 }  // namespace cista

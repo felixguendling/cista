@@ -40,6 +40,12 @@ template <typename T>
 inline char type_id{};
 
 template <typename T>
+inline constexpr auto const has_byte_order_v =
+    sizeof(T) != 1U &&
+    (std::numeric_limits<T>::is_integer || std::is_enum_v<T> ||
+     ((std::is_floating_point_v<T> || is_strong_v<T>) && sizeof(T) <= 8U));
+
+template <typename T>
 constexpr bool needs_ptr_check() {
   if constexpr (std::is_pointer_v<T> || std::is_same_v<T, bool>) {
     return true;
@@ -230,9 +236,9 @@ CISTA_FORCE_INLINE void serialize(Ctx& c, T const* origin, offset_t const pos) {
     apply_members(*origin, [&](auto&&... members) CISTA_LAMBDA_INLINE {
       serialize_members(c, origin, pos, &members...);
     });
-  } else if constexpr (std::numeric_limits<Type>::is_integer &&
+  } else if constexpr (detail::has_byte_order_v<Type> &&
                        endian_conversion_necessary<Ctx::MODE>()) {
-    c.write(pos, convert_endian<Ctx::MODE>(*origin));
+    c.write(pos, convert_endian_bits<Ctx::MODE>(*origin));
   } else {
     CISTA_UNUSED_PARAM(origin)
     CISTA_UNUSED_PARAM(pos)
@@ -687,7 +693,7 @@ struct deserialization_context {
   template <typename T>
   CISTA_FORCE_INLINE void convert_endian(T& el) const {
     if constexpr (sizeof(T) != 1U && endian_conversion_necessary<MODE>()) {
-      auto const converted = ::cista::convert_endian<MODE>(el);
+      auto const converted = convert_endian_bits<MODE>(el);
       std::memcpy(static_cast<void*>(&el), &converted, sizeof(T));
     }
   }
@@ -834,7 +840,7 @@ CISTA_FORCE_INLINE void convert_endian_and_ptr(Ctx const& c, T* el) {
   using Type = decay_t<T>;
   if constexpr (std::is_pointer_v<Type>) {
     c.deserialize_ptr(el);
-  } else if constexpr (std::numeric_limits<Type>::is_integer) {
+  } else if constexpr (detail::has_byte_order_v<Type>) {
     c.convert_endian(*el);
   } else {
     CISTA_UNUSED_PARAM(c)
