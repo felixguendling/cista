@@ -573,6 +573,12 @@ constexpr offset_t data_start(mode const m) noexcept {
   return start;
 }
 
+template <typename T>
+constexpr offset_t root_start(mode const m) noexcept {
+  constexpr auto const kAlignment = static_cast<offset_t>(alignof(T));
+  return (data_start(m) + kAlignment - 1) / kAlignment * kAlignment;
+}
+
 template <mode const Mode = mode::NONE, typename Target, typename T>
 void serialize(Target& t, T& value) {
   serialization_context<Target, Mode> c{t};
@@ -1373,7 +1379,7 @@ T* deserialize(std::uint8_t* from, std::uint8_t* to = nullptr) {
     return reinterpret_cast<T*>(from);
   } else {
     check<T, Mode>(from, to);
-    auto const el = reinterpret_cast<T*>(from + data_start(Mode));
+    auto const el = reinterpret_cast<T*>(from + root_start<T>(Mode));
 
     deserialization_context<Mode> c{from, to};
     c.check_ptr(el);
