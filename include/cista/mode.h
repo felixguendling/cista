@@ -15,6 +15,7 @@ enum class mode {
   WITH_STATIC_VERSION = 1U << 6U,
   SKIP_INTEGRITY = 1U << 7U,
   SKIP_VERSION = 1U << 8U,
+  ZERO_PADDING = 1U << 9U,
   _CONST = 1U << 29U,
   _PHASE_II = 1U << 30U
 };

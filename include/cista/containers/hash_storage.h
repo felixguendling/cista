@@ -695,6 +695,9 @@ struct hash_storage {
   Ptr<ctrl_t> ctrl_{empty_group()};
   size_type size_{0U}, capacity_{0U}, growth_left_{0U};
   bool self_allocated_{false};
+  std::uint8_t __fill_0__{0U};
+  std::uint16_t __fill_1__{0U};
+  std::uint32_t __fill_2__{0U};
 };
 
 }  // namespace cista

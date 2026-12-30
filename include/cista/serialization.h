@@ -188,6 +188,29 @@ struct serialization_context {
   Target& t_;
 };
 
+template <typename T, typename Ctx>
+void write_zeros(Ctx& c, offset_t const pos) {
+  if constexpr (is_mode_enabled(Ctx::MODE, mode::ZERO_PADDING)) {
+    static constexpr auto const zeros = array<std::uint8_t, sizeof(T)>{};
+    c.write(pos, zeros);
+  }
+}
+
+template <typename Ctx, typename T, typename... Members>
+void serialize_members(Ctx& c, T const* origin, offset_t const pos,
+                       Members const*... members) {
+  write_zeros<T>(c, pos);
+  [[maybe_unused]] auto const write = [&](auto const* member) {
+    auto const member_pos = pos + offset_between(origin, member);
+    if constexpr (is_mode_enabled(Ctx::MODE, mode::ZERO_PADDING) &&
+                  !std::is_empty_v<decay_t<decltype(*member)>>) {
+      c.write(member_pos, *member);
+    }
+    serialize(c, member, member_pos);
+  };
+  (write(members), ...);
+}
+
 template <typename Ctx, typename T>
 void serialize(Ctx& c, T const* origin, offset_t const pos) {
   using Type = decay_t<T>;
@@ -201,10 +224,11 @@ void serialize(Ctx& c, T const* origin, offset_t const pos) {
     serialize(c, static_cast<typename Type::value_type const*>(origin), pos);
   } else if constexpr (!std::is_scalar_v<Type>) {
     static_assert(to_tuple_works_v<Type>, "Please implement custom serializer");
-    for_each_ptr_field(*origin, [&](auto& member) {
-      auto const member_offset = offset_between(origin, member);
-      serialize(c, member, pos + member_offset);
-    });
+    std::apply(
+        [&](auto const*... members) {
+          serialize_members(c, origin, pos, members...);
+        },
+        to_ptr_tuple(*origin));
   } else if constexpr (std::numeric_limits<Type>::is_integer &&
                        endian_conversion_necessary<Ctx::MODE>()) {
     c.write(pos, convert_endian<Ctx::MODE>(*origin));
@@ -429,6 +453,8 @@ void serialize(Ctx& c,
          it += serialized_size<T>(), ++i) {
       if (Type::is_full(origin->ctrl_[i])) {
         serialize(c, static_cast<T*>(origin->entries_ + i), it);
+      } else {
+        write_zeros<T>(c, it);
       }
     }
   }
@@ -452,6 +478,14 @@ void serialize(Ctx& c, std::chrono::time_point<Clock, Dur> const* origin,
   }
 }
 
+template <typename Ctx, typename Vec, typename Key>
+void serialize(Ctx& c, basic_bitvec<Vec, Key> const* origin,
+               offset_t const pos) {
+  using Type = basic_bitvec<Vec, Key>;
+  serialize_members(c, origin, pos, &origin->blocks_);
+  c.write(pos + cista_member_offset(Type, size_), origin->size_);
+}
+
 template <typename Ctx, std::size_t Size>
 void serialize(Ctx& c, bitset<Size> const* origin, offset_t const pos) {
   serialize(c, &origin->blocks_, pos);
@@ -469,33 +503,26 @@ void serialize(Ctx& c, array<T, Size> const* origin, offset_t const pos) {
 
 template <typename Ctx, typename A, typename B>
 void serialize(Ctx& c, pair<A, B> const* origin, offset_t const pos) {
-  using Type = decay_t<decltype(*origin)>;
-  serialize(c, &origin->first, pos + cista_member_offset(Type, first));
-  serialize(c, &origin->second, pos + cista_member_offset(Type, second));
+  serialize_members(c, origin, pos, &origin->first, &origin->second);
 }
 
 template <typename Ctx, typename A, typename B>
 void serialize(Ctx& c, std::pair<A, B> const* origin, offset_t const pos) {
-  using Type = decay_t<decltype(*origin)>;
-  serialize(c, &origin->first, pos + cista_member_offset(Type, first));
-  serialize(c, &origin->second, pos + cista_member_offset(Type, second));
+  serialize_members(c, origin, pos, &origin->first, &origin->second);
 }
 
 template <typename Ctx, typename... T>
 void serialize(Ctx& c, variant<T...> const* origin, offset_t const pos) {
-  using Type = decay_t<decltype(*origin)>;
-  c.write(pos + cista_member_offset(Type, idx_),
-          convert_endian<Ctx::MODE>(origin->idx_));
-  auto const offset = cista_member_offset(Type, storage_);
-  origin->apply([&](auto&& t) { serialize(c, &t, pos + offset); });
+  origin->apply(
+      [&](auto&& t) { serialize_members(c, origin, pos, &origin->idx_, &t); });
 }
 
 template <typename Ctx, typename T>
 void serialize(Ctx& c, optional<T> const* origin, offset_t const pos) {
-  using Type = decay_t<decltype(*origin)>;
-
   if (origin->valid_) {
-    serialize(c, &origin->value(), pos + cista_member_offset(Type, storage_));
+    serialize_members(c, origin, pos, &origin->valid_, &origin->value());
+  } else {
+    serialize_members(c, origin, pos, &origin->valid_);
   }
 }
 
@@ -503,9 +530,7 @@ template <typename Ctx, typename... T>
 void serialize(Ctx& c, tuple<T...> const* origin,
                cista::offset_t const offset) {
   ::cista::apply(
-      [&](auto&&... args) {
-        (serialize(c, &args, offset + offset_between(origin, &args)), ...);
-      },
+      [&](auto&&... args) { serialize_members(c, origin, offset, &args...); },
       *origin);
 }
 
