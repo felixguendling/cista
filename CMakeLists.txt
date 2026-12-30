@@ -41,7 +41,7 @@ if ("${CMAKE_CXX_COMPILER_ID}" STREQUAL "Clang" OR
      -Werror
   )
 elseif("${CMAKE_CXX_COMPILER_ID}" STREQUAL "GNU")
-  set(cista-compile-flags -Wall -Wextra)
+  set(cista-compile-flags -Wall -Wextra -Wno-deprecated-declarations)
 endif()
 
 option(CISTA_FMT "add libfmt support" ON)

@@ -7,7 +7,8 @@ namespace cista {
 enum class mode {
   NONE = 0U,
   UNCHECKED = 1U << 0U,
-  WITH_VERSION = 1U << 1U,
+  _RUNTIME_VERSION = 1U << 1U,
+  WITH_VERSION [[deprecated("use WITH_STATIC_VERSION")]] = _RUNTIME_VERSION,
   WITH_INTEGRITY = 1U << 2U,
   SERIALIZE_BIG_ENDIAN = 1U << 3U,
   DEEP_CHECK = 1U << 4U,

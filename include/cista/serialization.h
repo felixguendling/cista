@@ -542,7 +542,7 @@ void serialize(Ctx& c, strong<T, Tag> const* origin,
 
 constexpr offset_t integrity_start(mode const m) noexcept {
   offset_t start = 0;
-  if (is_mode_enabled(m, mode::WITH_VERSION) ||
+  if (is_mode_enabled(m, mode::_RUNTIME_VERSION) ||
       is_mode_enabled(m, mode::WITH_STATIC_VERSION) ||
       is_mode_enabled(m, mode::SKIP_VERSION)) {
     start += sizeof(std::uint64_t);
@@ -563,13 +563,13 @@ template <mode const Mode = mode::NONE, typename Target, typename T>
 void serialize(Target& t, T& value) {
   serialization_context<Target, Mode> c{t};
 
-  if constexpr (is_mode_enabled(Mode, mode::WITH_VERSION) ||
+  if constexpr (is_mode_enabled(Mode, mode::_RUNTIME_VERSION) ||
                 is_mode_enabled(Mode, mode::WITH_STATIC_VERSION)) {
-    static_assert(is_mode_enabled(Mode, mode::WITH_VERSION) ^
+    static_assert(is_mode_enabled(Mode, mode::_RUNTIME_VERSION) ^
                       is_mode_enabled(Mode, mode::WITH_STATIC_VERSION),
                   "WITH_VERSION cannot be combined with WITH_STATIC_VERSION");
 
-    if constexpr (is_mode_enabled(Mode, mode::WITH_VERSION)) {
+    if constexpr (is_mode_enabled(Mode, mode::_RUNTIME_VERSION)) {
       auto const h = convert_endian<Mode>(type_hash<decay_t<T>>());
       c.write(&h, sizeof(h));
     } else {
@@ -786,7 +786,7 @@ template <typename T, mode const Mode = mode::NONE>
 void check(std::uint8_t const* const from, std::uint8_t const* const to) {
   verify(to - from > data_start(Mode), "invalid range");
 
-  if constexpr ((Mode & mode::WITH_VERSION) == mode::WITH_VERSION) {
+  if constexpr ((Mode & mode::_RUNTIME_VERSION) == mode::_RUNTIME_VERSION) {
     verify(convert_endian<Mode>(*reinterpret_cast<hash_t const*>(from)) ==
                type_hash<T>(),
            "invalid version");
