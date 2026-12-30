@@ -26,3 +26,56 @@ TEST_CASE("pointer serialization") {
   CHECK(*deserialized->raw_ == 77);
   CHECK(*deserialized->i_.get() == 77);
 }
+
+// Two pointers refer to the value of the unique_ptr: `before_` is saved before
+// the unique_ptr (the position of the value is not known yet), `after_` is
+// saved after it. `dangling_` refers to a value that is not part of the
+// serialized data, `null_` to nothing.
+template <template <typename> typename Ptr, typename UniquePtr,
+          cista::mode Mode>
+void check_pointers() {
+  struct serialize_me {
+    Ptr<int> before_{nullptr};
+    UniquePtr i_;
+    Ptr<int> after_{nullptr};
+    Ptr<int> dangling_{nullptr};
+    Ptr<int> null_{nullptr};
+  };
+
+  cista::byte_buf buf;
+
+  {
+    auto not_serialized = 78;
+    serialize_me obj;
+    obj.i_ = UniquePtr{new int{77}, true};
+    obj.before_ = obj.i_.get();
+    obj.after_ = obj.i_.get();
+    obj.dangling_ = &not_serialized;
+    buf = cista::serialize<Mode>(obj);
+  }  // EOL obj
+
+  auto const deserialized = cista::deserialize<serialize_me, Mode>(buf);
+
+  // Both pointers refer to the value in the loaded buffer.
+  CHECK(*deserialized->i_.get() == 77);
+  CHECK(deserialized->before_ == deserialized->i_.get());
+  CHECK(deserialized->after_ == deserialized->i_.get());
+
+  // There's nothing in the buffer the dangling pointer could refer to: it is
+  // saved as nullptr (and not as an address of the program that saved it).
+  CHECK(deserialized->dangling_ == nullptr);
+  CHECK(deserialized->null_ == nullptr);
+}
+
+TEST_CASE("pointers to earlier, later and missing values") {
+  using cista::mode;
+  namespace raw = cista::raw;
+  namespace offset = cista::offset;
+
+  check_pointers<raw::ptr, raw::unique_ptr<int>, mode::NONE>();
+  check_pointers<raw::ptr, raw::unique_ptr<int>,
+                 mode::SERIALIZE_BIG_ENDIAN | mode::DEEP_CHECK>();
+  check_pointers<offset::ptr, offset::unique_ptr<int>, mode::NONE>();
+  check_pointers<offset::ptr, offset::unique_ptr<int>,
+                 mode::SERIALIZE_BIG_ENDIAN | mode::DEEP_CHECK>();
+}
