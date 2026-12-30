@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <cstring>
+#include <algorithm>
 #include <limits>
 #include <map>
 #include <numeric>
@@ -10,6 +11,7 @@
 #include <vector>
 
 #include "cista/aligned_alloc.h"
+#include "cista/buffer.h"
 #include "cista/checksum.h"
 #include "cista/cista_member_offset.h"
 #include "cista/containers.h"
@@ -111,7 +113,15 @@ struct serialization_context {
 
   CISTA_FORCE_INLINE offset_t write(void const* ptr, std::size_t const size,
                                     std::size_t const alignment = 0) {
-    return t_.write(ptr, size, alignment);
+    if constexpr (is_mode_enabled(Mode, mode::ZERO_PADDING) &&
+                  std::is_same_v<Target, buf<buffer>>) {
+      auto const end = t_.size();
+      auto const start = t_.write(ptr, size, alignment);
+      std::fill(t_.base() + end, t_.addr(start), std::uint8_t{0U});
+      return start;
+    } else {
+      return t_.write(ptr, size, alignment);
+    }
   }
 
   template <typename T>

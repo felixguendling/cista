@@ -97,6 +97,30 @@ TEST_CASE("zero padding: structs keep their values") {
   }
 }
 
+TEST_CASE("zero padding: gaps between objects in a reused buffer") {
+  // 3 characters, followed by a gap of 5 bytes, because b_ has to start at a
+  // multiple of 8.
+  struct gap {
+    data::vector<char> a_;
+    data::vector<std::int64_t> b_;
+  };
+  auto g = gap{};
+  g.a_.resize(3U, 'a');
+  g.b_.resize(2U, 1);
+
+  // Fill the buffer with 0xFF: cista::buffer keeps old bytes when it is reused.
+  auto buf = cista::buf<cista::buffer>{};
+  buf.buf_.resize(1024U);
+  std::memset(buf.base(), 0xFF, buf.size());
+  buf.reset();
+  cista::serialize<kMode>(buf, g);
+
+  // The default buffer (std::vector) sets new bytes to zero.
+  auto const expected = cista::serialize<kMode>(g);
+  REQUIRE(buf.size() == expected.size());
+  CHECK(std::memcmp(buf.base(), expected.data(), expected.size()) == 0);
+}
+
 TEST_CASE("zero padding: containers") {
   using tuple_t = cista::tuple<char, std::int64_t, char>;
   using optional_t = cista::optional<std::int64_t>;

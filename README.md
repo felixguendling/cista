@@ -129,7 +129,7 @@ struct entry {
 };
 using entries = data::vector<entry>;
 
-auto buf = cista::buf{};
+auto buf = cista::buf<cista::buffer>{};  // Faster to reuse than std::vector.
 buf.reserve(16 * 1024 * 1024);  // Expected size, still grows if needed.
 
 for (auto const& batch : batches) {

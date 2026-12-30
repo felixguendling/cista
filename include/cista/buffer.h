@@ -3,16 +3,17 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <algorithm>
 
 #include "cista/verify.h"
 
 namespace cista {
 
 struct buffer final {
-  constexpr buffer() noexcept : buf_(nullptr), size_(0U) {}
+  constexpr buffer() noexcept : buf_(nullptr), size_(0U), capacity_(0U) {}
 
   explicit buffer(std::size_t const size)
-      : buf_(std::malloc(size)), size_(size) {
+      : buf_(std::malloc(size)), size_(size), capacity_(size) {
     verify(buf_ != nullptr, "buffer initialization failed");
   }
 
@@ -29,7 +30,8 @@ struct buffer final {
   buffer(buffer const&) = delete;
   buffer& operator=(buffer const&) = delete;
 
-  buffer(buffer&& o) noexcept : buf_(o.buf_), size_(o.size_) {
+  buffer(buffer&& o) noexcept
+      : buf_(o.buf_), size_(o.size_), capacity_(o.capacity_) {
     if (&o != this) {
       o.reset();
     }
@@ -44,6 +46,7 @@ struct buffer final {
     }
     buf_ = o.buf_;
     size_ = o.size_;
+    capacity_ = o.capacity_;
     o.reset();
     return *this;
   }
@@ -66,9 +69,26 @@ struct buffer final {
     return data()[i];
   }
 
+  void resize(std::size_t const size) {
+    if (size > capacity_) {
+      reserve(std::max(size, 2U * capacity_));
+    }
+    size_ = size;
+  }
+
+  void reserve(std::size_t const capacity) {
+    if (capacity > capacity_) {
+      auto* const buf = std::realloc(buf_, capacity);
+      verify(buf != nullptr, "buffer allocation failed");
+      buf_ = buf;
+      capacity_ = capacity;
+    }
+  }
+
   void reset() noexcept {
     buf_ = nullptr;
     size_ = 0U;
+    capacity_ = 0U;
   }
 
   void free() noexcept {
@@ -80,6 +100,7 @@ struct buffer final {
 
   void* buf_;
   std::size_t size_;
+  std::size_t capacity_;
 };
 
 }  // namespace cista
