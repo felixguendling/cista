@@ -281,7 +281,8 @@ void serialize(Ctx& c, generic_string<Ptr> const* origin, offset_t const pos) {
   auto str_convert_endian = [](Ctx& ctx, offset_t const start,
                                typename Type::CharT const* str,
                                offset_t const size) -> void {
-    if constexpr (sizeof(typename Type::CharT) > 1) {
+    if constexpr (sizeof(typename Type::CharT) > 1 &&
+                  endian_conversion_necessary<Ctx::MODE>()) {
       for (offset_t i = 0; i < size; ++i) {
         ctx.write(
             start + i * static_cast<offset_t>(sizeof(typename Type::CharT)),
