@@ -258,8 +258,8 @@ void serialize(Ctx& c,
                   : start - cista_member_offset(Type, el_) - pos));
   c.write(pos + cista_member_offset(Type, allocated_size_),
           convert_endian<Ctx::MODE>(origin->used_size_));
-  c.write(pos + cista_member_offset(Type, used_size_),
-          convert_endian<Ctx::MODE>(origin->used_size_));
+  serialize(c, &origin->used_size_,
+            pos + cista_member_offset(Type, used_size_));
   c.write(pos + cista_member_offset(Type, self_allocated_), false);
 
   if constexpr (Indexed) {
@@ -268,12 +268,10 @@ void serialize(Ctx& c,
     }
   }
 
-  if (origin->el_ != nullptr) {
-    auto i = 0U;
-    for (auto it = start; it != start + static_cast<offset_t>(size);
-         it += serialized_size<T>()) {
-      serialize(c, static_cast<T const*>(origin->el_ + i++), it);
-    }
+  auto el_pos = start;
+  for (auto const& el : *origin) {
+    serialize(c, &el, el_pos);
+    el_pos += serialized_size<T>();
   }
 }
 
@@ -315,8 +313,7 @@ CISTA_FORCE_INLINE void serialize(Ctx& c, generic_string<Ptr> const* origin,
               start == NULLPTR_OFFSET
                   ? start
                   : start - cista_member_offset(Type, h_.ptr_) - pos));
-  c.write(pos + cista_member_offset(Type, h_.size_),
-          convert_endian<Ctx::MODE>(origin->h_.size_));
+  serialize(c, &origin->h_.size_, pos + cista_member_offset(Type, h_.size_));
   c.write(pos + cista_member_offset(Type, h_.self_allocated_), false);
 }
 
@@ -359,8 +356,7 @@ CISTA_FORCE_INLINE void serialize(Ctx& c, generic_cstring<Ptr> const* origin,
   c.write(pos + cista_member_offset(Type, h_.ptr_),
           convert_endian<Ctx::MODE>(start - cista_member_offset(Type, h_.ptr_) -
                                     pos));
-  c.write(pos + cista_member_offset(Type, h_.size_),
-          convert_endian<Ctx::MODE>(origin->h_.size_));
+  serialize(c, &origin->h_.size_, pos + cista_member_offset(Type, h_.size_));
   c.write(pos + cista_member_offset(Type, h_.self_allocated_), false);
   c.write(pos + cista_member_offset(Type, h_.minus_one_),
           static_cast<char>(-1));
@@ -443,12 +439,10 @@ void serialize(Ctx& c,
 
   c.write(pos + cista_member_offset(Type, self_allocated_), false);
 
-  c.write(pos + cista_member_offset(Type, size_),
-          convert_endian<Ctx::MODE>(origin->size_));
-  c.write(pos + cista_member_offset(Type, capacity_),
-          convert_endian<Ctx::MODE>(origin->capacity_));
-  c.write(pos + cista_member_offset(Type, growth_left_),
-          convert_endian<Ctx::MODE>(origin->growth_left_));
+  serialize(c, &origin->size_, pos + cista_member_offset(Type, size_));
+  serialize(c, &origin->capacity_, pos + cista_member_offset(Type, capacity_));
+  serialize(c, &origin->growth_left_,
+            pos + cista_member_offset(Type, growth_left_));
 
   if (origin->entries_ != nullptr) {
     auto i = 0u;
@@ -624,6 +618,12 @@ byte_buf serialize(T& el) {
 // =============================================================================
 // DESERIALIZE
 // -----------------------------------------------------------------------------
+namespace detail {
+[[noreturn]] inline void throw_overflow() {
+  throw_exception(std::overflow_error("addition overflow"));
+}
+}  // namespace detail
+
 template <typename Arg, typename... Args>
 Arg checked_addition(Arg a1, Args... aN) {
   using Type = decay_t<Arg>;
@@ -634,7 +634,7 @@ Arg checked_addition(Arg a1, Args... aN) {
     }
     if (((x < 0) && (a1 < std::numeric_limits<Type>::min() - x)) ||
         ((x > 0) && (a1 > std::numeric_limits<Type>::max() - x))) {
-      throw_exception(std::overflow_error("addition overflow"));
+      detail::throw_overflow();
     }
     a1 = a1 + x;
   };
@@ -647,7 +647,7 @@ Arg checked_multiplication(Arg a1, Args... aN) {
   using Type = decay_t<Arg>;
   auto multiply_if_ok = [&](auto x) {
     if (a1 != 0 && ((std::numeric_limits<Type>::max() / a1) < x)) {
-      throw_exception(std::overflow_error("addition overflow"));
+      detail::throw_overflow();
     }
     a1 = a1 * x;
   };
@@ -715,7 +715,6 @@ struct deserialization_context {
   CISTA_FORCE_INLINE void check_ptr(
       offset_ptr<T> const& el, std::size_t const size = type_size<T>()) const {
     if (el != nullptr) {
-      checked_addition(el.offset_, reinterpret_cast<offset_t>(&el));
       check_ptr(el.get(), size);
     }
   }
@@ -733,11 +732,10 @@ struct deserialization_context {
 
     auto const pos = reinterpret_cast<intptr_t>(el);
     verify(pos >= from_, "underflow");
-    verify(checked_addition(pos, static_cast<intptr_t>(size)) <= to_,
-           "overflow");
     verify(
         size < static_cast<std::size_t>(std::numeric_limits<intptr_t>::max()),
         "size out of bounds");
+    verify(static_cast<intptr_t>(size) <= to_ - pos, "overflow");
 
     if constexpr (!std::is_same_v<std::remove_const_t<T>, void>) {
       verify((pos & static_cast<intptr_t>(std::alignment_of<decay_t<T>>() -
