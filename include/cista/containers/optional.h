@@ -49,7 +49,8 @@ struct optional {
 
   optional& copy(optional const& other) {
     if (&other != this) {
-      move(optional(other));
+      auto tmp = optional(other);
+      move(std::move(tmp));
     }
     return *this;
   }

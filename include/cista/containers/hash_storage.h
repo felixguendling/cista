@@ -442,9 +442,11 @@ struct hash_storage {
   template <typename... Args>
   std::pair<iterator, bool> emplace(Args&&... args) {
     if constexpr (is_copy_or_move_v<T, Args...>) {
-      return insert_entry(T(std::forward<Args>(args)...));
+      auto entry = T(std::forward<Args>(args)...);
+      return insert_entry(std::move(entry));
     } else {
-      return insert_entry(T{std::forward<Args>(args)...});
+      auto entry = T{std::forward<Args>(args)...};
+      return insert_entry(std::move(entry));
     }
   }
 
