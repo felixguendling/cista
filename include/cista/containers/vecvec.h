@@ -178,7 +178,8 @@ struct basic_vecvec {
     CISTA_GPU_COMPAT friend difference_type operator-(basic_bucket const& a,
                                                       basic_bucket const& b) {
       assert(a.map_ == b.map_);
-      return a.i_ - b.i_;
+      return static_cast<difference_type>(to_idx(a.i_)) -
+             static_cast<difference_type>(to_idx(b.i_));
     }
 
   private:
@@ -323,7 +324,8 @@ struct basic_vecvec {
     friend CISTA_GPU_COMPAT difference_type
     operator-(basic_const_bucket const& a, basic_const_bucket const& b) {
       assert(a.map_ == b.map_);
-      return a.i_ - b.i_;
+      return static_cast<difference_type>(to_idx(a.i_)) -
+             static_cast<difference_type>(to_idx(b.i_));
     }
 
   private:

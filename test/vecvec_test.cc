@@ -1,5 +1,7 @@
+#include <cstdint>
 #include <algorithm>
 #include <array>
+#include <list>
 #include <memory>
 #include <set>
 #include <stdexcept>
@@ -519,4 +521,79 @@ TEST_CASE("paged_vecvec bucket insert returns the inserted element") {
 
   CHECK(std::vector<unsigned>(bucket.begin(), bucket.end()) ==
         std::vector<unsigned>{8U, 1U, 9U, 2U, 3U, 7U});
+}
+
+// 16 bit page sizes (default), pages hold up to 32768 elements.
+using paged_uint = cista::paged<cista::raw::vector<std::uint32_t>>;
+using paged_uint_vecvec =
+    cista::paged_vecvec<cista::raw::vector<paged_uint::page_t>, paged_uint,
+                        unsigned>;
+
+// 70000 elements don't fit into the 16 bit size of a page: this has to be an
+// error. A page for 70000 - 65536 = 4464 elements would overflow.
+TEST_CASE("paged_vecvec bucket too large") {
+  auto const max = std::vector<std::uint32_t>(32768U, 1U);
+  auto const too_large = std::vector<std::uint32_t>(32769U, 2U);
+  auto const overflow = std::vector<std::uint32_t>(70000U, 3U);
+
+  auto v = paged_uint_vecvec{};
+  v.emplace_back(max);
+  CHECK_THROWS(v.emplace_back(too_large));
+  CHECK_THROWS(v.emplace_back(overflow));
+  CHECK_THROWS(v.insert(0U, overflow));
+
+  // The first bucket is still the only one and complete.
+  CHECK(v.size() == 1U);
+  CHECK(v[0U].size() == 32768U);
+  CHECK(v[0U].back() == 1U);
+}
+
+// The elements have to be converted one by one if the source has another
+// element type (16 bit) or doesn't store them next to each other (list, set).
+TEST_CASE("paged_vecvec bucket from other containers") {
+  auto v = paged_uint_vecvec{};
+  v.emplace_back(std::vector<std::uint16_t>{1U, 2U, 3U});
+  v.emplace_back(std::list<std::uint32_t>{4U, 5U, 6U});
+  v.insert(0U, std::set<std::uint32_t>{9U, 8U, 7U});
+  v.emplace_back(std::vector<std::uint32_t>{});
+
+  auto const bucket = [&](unsigned const i) {
+    return std::vector<std::uint32_t>(v[i].begin(), v[i].end());
+  };
+  CHECK(v.size() == 4U);
+  CHECK(bucket(0U) == std::vector<std::uint32_t>{7U, 8U, 9U});
+  CHECK(bucket(1U) == std::vector<std::uint32_t>{1U, 2U, 3U});
+  CHECK(bucket(2U) == std::vector<std::uint32_t>{4U, 5U, 6U});
+  CHECK(bucket(3U).empty());
+}
+
+// 5 buckets: the distance is 5 from begin to end and -5 from end to begin (not
+// 2^32 - 5, the difference of the unsigned positions).
+template <typename Vec>
+void check_distance(Vec& v) {
+  for (auto i = 0U; i != 5U; ++i) {
+    v.emplace_back(std::vector<std::uint32_t>{i});
+  }
+  auto const& c = v;
+  CHECK(v.end() - v.begin() == 5);
+  CHECK(v.begin() - v.end() == -5);
+  CHECK(c.end() - c.begin() == 5);
+  CHECK(c.begin() - c.end() == -5);
+}
+
+TEST_CASE("vecvec and paged_vecvec negative iterator distance") {
+  using key = cista::strong<unsigned, struct x_>;
+
+  auto v = cista::raw::vecvec<unsigned, std::uint32_t>{};
+  check_distance(v);
+
+  auto s = cista::raw::vecvec<key, std::uint32_t>{};
+  check_distance(s);
+
+  auto p = paged_uint_vecvec{};
+  check_distance(p);
+
+  auto ps = cista::paged_vecvec<cista::raw::vector<paged_uint::page_t>,
+                                paged_uint, key>{};
+  check_distance(ps);
 }

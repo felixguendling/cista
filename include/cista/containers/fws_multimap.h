@@ -91,11 +91,12 @@ struct fws_multimap_iterator {
   }
 
   fws_multimap_iterator operator-(int const n) const {
-    return {map_, index_ + static_cast<index_t>(n)};
+    return {map_, index_ - static_cast<index_t>(n)};
   }
 
   int operator-(fws_multimap_iterator const& o) const {
-    return index_ - o.index_;
+    return static_cast<difference_type>(to_idx(index_)) -
+           static_cast<difference_type>(to_idx(o.index_));
   }
 
   value_type& operator[](int const n) const { return {map_, index_ + n}; }
@@ -182,7 +183,10 @@ struct fws_multimap {
   }
 
   iterator begin() const { return {*this, 0}; }
-  iterator end() const { return {*this, index_.size() - 1}; }
+  iterator end() const {
+    return {*this,
+            static_cast<index_t>(index_.empty() ? 0U : index_.size() - 1U)};
+  }
 
   iterator cbegin() const { return begin(); }
   iterator cend() const { return end(); }

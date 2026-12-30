@@ -1,8 +1,11 @@
 #pragma once
 
 #include <algorithm>
+#include <iterator>
+#include <limits>
 
 #include "cista/strong.h"
+#include "cista/verify.h"
 
 namespace cista {
 
@@ -121,7 +124,8 @@ struct paged_vecvec {
     friend difference_type operator-(basic_const_bucket const& a,
                                      basic_const_bucket const& b) {
       assert(a.pv_ == b.pv_);
-      return a.i_ - b.i_;
+      return static_cast<difference_type>(to_idx(a.i_)) -
+             static_cast<difference_type>(to_idx(b.i_));
     }
 
   private:
@@ -273,7 +277,8 @@ struct paged_vecvec {
     friend difference_type operator-(basic_bucket const& a,
                                      basic_bucket const& b) {
       assert(a.pv_ == b.pv_);
-      return a.i_ - b.i_;
+      return static_cast<difference_type>(to_idx(a.i_)) -
+             static_cast<difference_type>(to_idx(b.i_));
     }
 
   private:
@@ -336,9 +341,7 @@ struct paged_vecvec {
             typename = std::enable_if_t<std::is_convertible_v<
                 decltype(*std::declval<Container>().begin()), data_value_type>>>
   void emplace_back(Container&& bucket) {
-    auto p = paged_.create_page(
-        static_cast<typename Paged::page_size_type>(bucket.size()));
-    paged_.copy(p, std::begin(bucket), std::end(bucket));
+    auto const p = create_page(bucket);
     idx_.emplace_back(p);
   }
 
@@ -364,9 +367,7 @@ struct paged_vecvec {
             typename = std::enable_if_t<std::is_convertible_v<
                 decltype(*std::declval<Container>().begin()), data_value_type>>>
   void insert(Key const& k, Container&& bucket) {
-    auto p = paged_.create_page(
-        static_cast<typename Paged::page_size_type>(bucket.size()));
-    paged_.copy(p, std::begin(bucket), std::end(bucket));
+    auto const p = create_page(bucket);
     idx_.insert(idx_.begin() + to_idx(k), p);
   }
 
@@ -380,6 +381,17 @@ struct paged_vecvec {
   void clear() {
     paged_.clear();
     idx_.clear();
+  }
+
+  template <typename Container>
+  page_t create_page(Container& bucket) {
+    using page_size_type = typename Paged::page_size_type;
+    verify(bucket.size() <= std::numeric_limits<page_size_type>::max(),
+           "paged_vecvec: bucket too large");
+    auto const p =
+        paged_.create_page(static_cast<page_size_type>(bucket.size()));
+    paged_.copy(p, std::begin(bucket), std::end(bucket));
+    return p;
   }
 
   Paged paged_;

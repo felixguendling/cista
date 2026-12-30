@@ -27,4 +27,11 @@ constexpr bool is_owning_rvalue_v =
     !std::is_lvalue_reference_v<T> &&
     !std::is_trivially_destructible_v<std::remove_reference_t<T>>;
 
+template <typename T, typename... Args>
+constexpr bool is_copy_or_move_v =
+    sizeof...(Args) == 1U &&
+    (std::is_same_v<std::remove_cv_t<T>,
+                    std::remove_cv_t<std::remove_reference_t<Args>>> &&
+     ...);
+
 }  // namespace cista

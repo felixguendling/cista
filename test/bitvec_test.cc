@@ -8,6 +8,7 @@
 #include "cista.h"
 #else
 #include "cista/containers/bitvec.h"
+#include "cista/containers/hash_set.h"
 #endif
 
 void set(std::vector<bool>& v, std::string_view s) {
@@ -250,4 +251,43 @@ TEST_CASE("bitvec next set bit same as before") {
 
   CHECK_EQ(10, b.next_set_bit(0U));
   CHECK_EQ(10, b.next_set_bit(10U));
+}
+
+// Only 5 of the 64 bits of the block belong to the bitvec. The remaining ones
+// can be set by operator~ and one_out(), but they are not part of the value.
+TEST_CASE("bitvec as hash key ignores unused bits") {
+  using cista::raw::bitvec;
+  auto const expected = bitvec{"11111"};
+  auto const inverted = ~bitvec{"00000"};
+  auto all = bitvec{5U};
+  all.one_out();
+  REQUIRE(expected == inverted);
+  REQUIRE(expected == all);
+  REQUIRE(expected.blocks_[0U] != inverted.blocks_[0U]);
+
+  auto s = cista::raw::hash_set<bitvec>{};
+  s.emplace(expected);
+  s.emplace(inverted);
+  s.emplace(all);
+  s.emplace(bitvec{"01111"});
+  CHECK(s.size() == 2U);
+  CHECK(s.find(inverted) != s.end());
+
+  // Without unused bits, the hash is the hash of the blocks.
+  auto const h = cista::hashing<bitvec>{}(inverted);
+  CHECK(h == cista::hashing<decltype(expected.blocks_)>{}(expected.blocks_));
+}
+
+// The blocks of all these vectors are zero (or there is no block at all), but
+// their sizes are different. So they are different keys.
+TEST_CASE("bitvec as hash key distinguishes sizes") {
+  using cista::raw::bitvec;
+  auto s = cista::raw::hash_set<bitvec>{};
+  for (auto const size : {0U, 3U, 5U, 64U, 65U}) {
+    s.emplace(bitvec{size});
+    s.emplace(bitvec{size});
+  }
+  CHECK(s.size() == 5U);
+  CHECK(s.find(bitvec{"000"}) != s.end());
+  CHECK(s.find(bitvec{"0000"}) == s.end());
 }

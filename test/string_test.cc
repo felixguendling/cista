@@ -475,3 +475,53 @@ TEST_CASE("erase heap string until empty then serialize") {
   CHECK((*copy)[0] == LONG_STR);
   CHECK((*copy)[1].empty());
 }
+
+// The assigned characters are stored in the string itself. They have to be read
+// before the old content is freed (long) or zeroed out (short).
+TEST_CASE("assign a part of the string to itself") {
+  // Heap -> heap: 40 characters without the first 5.
+  auto const digits = std::string{"0123456789012345678901234567890123456789"};
+  auto s = string{digits};
+  s = s.view().substr(5U);
+  CHECK(s.view() == digits.substr(5U));
+
+  // Heap -> inline storage.
+  s = s.view().substr(0U, 4U);
+  CHECK(s.is_short());
+  CHECK(s == "5678");
+
+  // Inline storage -> inline storage, as view and as C string.
+  s = s.view().substr(1U);
+  CHECK(s == "678");
+  s = string{"hello"};
+  s = s.data() + 1U;
+  CHECK(s == "ello");
+
+  // Nothing remains.
+  s = s.view().substr(4U);
+  CHECK(s.empty());
+
+  // No characters at all.
+  s = string{digits};
+  s.set_owning(nullptr, 5U);
+  CHECK(s.empty());
+
+  // The same with a character type of more than one byte.
+  auto u = cista::raw::u32string{U"0123456789"};
+  u = u.view().substr(8U);
+  CHECK(u.view() == U"89");
+}
+
+// A string_view stores short strings (up to 15 characters) inline. So the new
+// value can also refer to its own storage.
+TEST_CASE("assign a part of a short string view to itself") {
+  auto s = cista::raw::string_view{"hello"};
+  REQUIRE(s.is_short());
+  s = s.view().substr(1U);
+  CHECK(s.view() == "ello");
+
+  // Long views refer to the original characters.
+  auto l = cista::raw::string_view{LONG_STR};
+  l = l.view().substr(1U);
+  CHECK(l.view() == std::string_view{LONG_STR}.substr(1U));
+}

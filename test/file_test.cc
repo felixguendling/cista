@@ -1,5 +1,8 @@
+#include <cstdio>
 #include <fstream>
 #include <iostream>
+#include <string>
+#include <utility>
 
 #include "doctest.h"
 
@@ -49,4 +52,54 @@ TEST_CASE("file") {
   f.seekg(start);
   f.read(reinterpret_cast<char*>(&number), sizeof(number));
   CHECK(number == 77);
+}
+
+// Reading starts at the beginning of the file every time, also after writing
+// and after computing a checksum (which reads the file to the end).
+TEST_CASE("file content can be read several times") {
+  constexpr auto const FILENAME = "file_content.bin";
+  auto const str = [](cista::buffer const& b) {
+    return std::string{reinterpret_cast<char const*>(b.data()), b.size()};
+  };
+
+  {
+    auto f = file{FILENAME, "w+"};
+    f.write("hello", 5U, 1U);
+    CHECK(str(f.content()) == "hello");
+    f.write(" world", 6U, 1U);
+    CHECK(str(f.content()) == "hello world");
+  }
+
+  {
+    auto f = file{FILENAME, "r"};
+    CHECK(str(f.content()) == "hello world");
+    CHECK(str(f.content()) == "hello world");
+    f.checksum();
+    CHECK(str(f.content()) == "hello world");
+  }
+
+  CHECK(std::remove(FILENAME) == 0);
+}
+
+// The assignment closes the old file: its (buffered) content is written and it
+// can be removed (Windows: only if it is not open anymore).
+TEST_CASE("file move assignment closes the old file") {
+  constexpr auto const A = "file_move_assign_a.bin";
+  constexpr auto const B = "file_move_assign_b.bin";
+
+  {
+    auto f = file{A, "w+"};
+    f.write("hello", 5U, 1U);
+    f = file{B, "w+"};
+    CHECK(file{A, "r"}.size() == 5U);
+    CHECK(std::remove(A) == 0);
+
+    // Moving a file to itself keeps it open.
+    auto& same = f;
+    f = std::move(same);
+    f.write("abc", 3U, 1U);
+  }
+
+  CHECK(file{B, "r"}.size() == 3U);
+  CHECK(std::remove(B) == 0);
 }

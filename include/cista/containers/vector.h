@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "cista/allocator.h"
+#include "cista/construct.h"
 #include "cista/containers/ptr.h"
 #include "cista/exception.h"
 #include "cista/is_iterable.h"
@@ -196,7 +197,8 @@ struct basic_vector {
     auto copy_source = begin_it;
     auto copy_target = el_;
     for (; copy_source != end_it; ++copy_source, ++copy_target) {
-      new (copy_target) T{std::forward<decltype(*copy_source)>(*copy_source)};
+      construct_in_place<T>(copy_target,
+                            std::forward<decltype(*copy_source)>(*copy_source));
     }
 
     used_size_ = static_cast<size_type>(range_size);
@@ -247,7 +249,7 @@ struct basic_vector {
       auto i = size_type{0U};
       try {
         for (; i < count; ++i) {
-          new (target + i) T{value};
+          construct_in_place<T>(target + i, value);
         }
       } catch (...) {
         while (i != 0U) {
@@ -329,7 +331,9 @@ struct basic_vector {
 
   template <typename... Args>
   T& emplace_back(Args&&... el) {
-    append(1U, [&](T* target) { new (target) T{std::forward<Args>(el)...}; });
+    append(1U, [&](T* target) {
+      construct_in_place<T>(target, std::forward<Args>(el)...);
+    });
     return back();
   }
 
@@ -358,7 +362,7 @@ struct basic_vector {
     }
     reserve(size);
     for (auto i = used_size_; i < size; ++i) {
-      new (el_ + i) T{init};
+      new (el_ + i) T(init);
     }
     used_size_ = size;
   }

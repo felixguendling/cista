@@ -723,3 +723,35 @@ TEST_CASE("copy assignment to a deserialized vector") {
   // The new elements are on the heap, which the buffer does not free.
   v->~vec();
 }
+
+// std::any can hold a vector. So braces would create a vector with one entry
+// (the original vector) instead of a copy.
+TEST_CASE("vector copies elements that are vectors of any") {
+  using any_vec = std::vector<std::any>;
+  using vec = cista::raw::vector<any_vec>;
+  auto const el = any_vec{1, 2, 3};
+  auto const check = [](vec const& v, unsigned const size) {
+    CHECK(v.size() == size);
+    for (auto const& x : v) {
+      CHECK(x.size() == 3U);
+    }
+  };
+
+  auto v = vec{};
+  v.emplace_back(el);
+  check(v, 1U);
+  v.insert(v.begin(), el);
+  check(v, 2U);
+  v.insert(v.begin(), 2U, el);
+  check(v, 4U);
+  v.resize(6U, el);
+  check(v, 6U);
+
+  // Copy construction, copy assignment and construction from a range.
+  auto const copy = v;
+  check(copy, 6U);
+  auto assigned = vec{};
+  assigned = v;
+  check(assigned, 6U);
+  check(vec(v.begin(), v.end()), 6U);
+}

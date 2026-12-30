@@ -1,4 +1,6 @@
+#include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -240,4 +242,58 @@ TEST_CASE("mmap_vec reserve does not change the size of the file") {
           std::vector<unsigned>{7U, 8U, 9U, 10U, 11U, 12U, 13U, 14U, 15U});
   }
   CHECK(std::remove(FILENAME) == 0);
+}
+
+// The mapping has a size of 8 bytes (next power of two), 5 are used. The
+// assignment has to close the old file: its size is 5 afterwards and it can be
+// removed (Windows: only if it is not open anymore).
+TEST_CASE("mmap move assignment closes the old file") {
+  constexpr auto const A = "mmap_move_assign_a.bin";
+  constexpr auto const B = "mmap_move_assign_b.bin";
+
+  {
+    auto a = cista::mmap{A, cista::mmap::protection::WRITE};
+    a.resize(5U);
+    std::memcpy(a.data(), "aaaaa", 5U);
+
+    auto b = cista::mmap{B, cista::mmap::protection::WRITE};
+    b.resize(3U);
+    std::memcpy(b.data(), "bbb", 3U);
+
+    a = std::move(b);
+    CHECK(std::filesystem::file_size(A) == 5U);
+    CHECK(std::remove(A) == 0);
+    CHECK(a.view() == "bbb");
+
+    // Moving a mapping to itself keeps it.
+    auto& same = a;
+    a = std::move(same);
+    CHECK(a.view() == "bbb");
+  }
+
+  CHECK(std::filesystem::file_size(B) == 3U);
+  CHECK(std::remove(B) == 0);
+}
+
+// The same with the vector that uses the mapping.
+TEST_CASE("mmap_vec move assignment closes the old file") {
+  constexpr auto const A = "mmap_vec_move_assign_a.bin";
+  constexpr auto const B = "mmap_vec_move_assign_b.bin";
+
+  {
+    auto a = cista::mmap_vec<std::uint32_t>{cista::mmap{A}};
+    for (auto const x : {1U, 2U, 3U}) {
+      a.push_back(x);
+    }
+
+    a = cista::mmap_vec<std::uint32_t>{cista::mmap{B}};
+    CHECK(std::filesystem::file_size(A) == 3U * sizeof(std::uint32_t));
+    a.push_back(4U);
+    CHECK(a.size() == 1U);
+    CHECK(a[0U] == 4U);
+  }
+
+  CHECK(std::filesystem::file_size(B) == sizeof(std::uint32_t));
+  CHECK(std::remove(A) == 0);
+  CHECK(std::remove(B) == 0);
 }

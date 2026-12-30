@@ -302,3 +302,19 @@ TEST_CASE("nvec emplace_back of an own bucket") {
     CHECK(v[i][1U].at(0U) == 4U);
   }
 }
+
+// One entry with 2 buckets: the distance is 2 from begin to end and -2 from end
+// to begin (not 2^32 - 2, the difference of the unsigned positions).
+TEST_CASE("nvec negative iterator distance") {
+  auto v = cista::raw::nvec<unsigned, unsigned, 2U>{};
+  v.emplace_back(std::vector<std::vector<unsigned>>{{1U, 2U}, {3U}});
+
+  auto bucket = v[0U];
+  CHECK(bucket.end() - bucket.begin() == 2);
+  CHECK(bucket.begin() - bucket.end() == -2);
+
+  auto const& c = v;
+  auto const const_bucket = c[0U];
+  CHECK(const_bucket.end() - const_bucket.begin() == 2);
+  CHECK(const_bucket.begin() - const_bucket.end() == -2);
+}

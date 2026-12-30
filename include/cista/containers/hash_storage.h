@@ -14,6 +14,7 @@
 #include "cista/decay.h"
 #include "cista/exception.h"
 #include "cista/hash.h"
+#include "cista/type_traits.h"
 
 namespace cista {
 
@@ -312,11 +313,15 @@ struct hash_storage {
   // --- operator[]
   template <typename Key>
   mapped_type& bracket_operator_impl(Key&& key) {
-    auto const res = find_or_prepare_insert(std::forward<Key>(key));
-    if (res.second) {
-      new (entries_ + res.first) T{static_cast<key_type>(key), mapped_type{}};
+    auto const hash = compute_hash(key);
+    auto const existing = find_index(key, hash);
+    if (existing.has_value()) {
+      return GetValue{}(entries_[*existing]);
     }
-    return GetValue{}(entries_[res.first]);
+    auto key_copy = static_cast<key_type>(key);
+    auto const index = prepare_insert(hash);
+    new (entries_ + index) T{std::move(key_copy), mapped_type{}};
+    return GetValue{}(entries_[index]);
   }
 
   template <typename Key>
@@ -436,10 +441,17 @@ struct hash_storage {
 
   template <typename... Args>
   std::pair<iterator, bool> emplace(Args&&... args) {
-    auto entry = T{std::forward<Args>(args)...};
+    if constexpr (is_copy_or_move_v<T, Args...>) {
+      return insert_entry(T(std::forward<Args>(args)...));
+    } else {
+      return insert_entry(T{std::forward<Args>(args)...});
+    }
+  }
+
+  std::pair<iterator, bool> insert_entry(T&& entry) {
     auto res = find_or_prepare_insert(GetKey()(entry));
     if (res.second) {
-      new (entries_ + res.first) T{std::move(entry)};
+      new (entries_ + res.first) T(std::move(entry));
     }
     return {iterator_at(res.first), res.second};
   }
@@ -529,18 +541,27 @@ struct hash_storage {
   }
 
   template <typename Key>
-  std::pair<size_type, bool> find_or_prepare_insert(Key&& key) {
-    auto const hash = compute_hash(key);
+  std::optional<size_type> find_index(Key const& key,
+                                      size_type const hash) const {
     for (auto seq = probe_seq{h1(hash), capacity_}; true; seq.next()) {
       group g{ctrl_ + seq.offset_};
       for (auto const i : g.match(h2(hash))) {
         if (Eq{}(GetKey()(entries_[seq.offset(i)]), key)) {
-          return {seq.offset(i), false};
+          return seq.offset(i);
         }
       }
       if (g.match_empty()) {
-        break;
+        return std::nullopt;
       }
+    }
+  }
+
+  template <typename Key>
+  std::pair<size_type, bool> find_or_prepare_insert(Key&& key) {
+    auto const hash = compute_hash(key);
+    auto const existing = find_index(key, hash);
+    if (existing.has_value()) {
+      return {*existing, false};
     }
     return {prepare_insert(hash), true};
   }
@@ -619,7 +640,7 @@ struct hash_storage {
         auto const target = find_first_non_full(hash);
         auto const new_index = target.offset_;
         set_ctrl(new_index, h2(hash));
-        new (entries_ + new_index) T{std::move(old_entries[i])};
+        new (entries_ + new_index) T(std::move(old_entries[i]));
         old_entries[i].~T();
       }
     }
@@ -642,7 +663,11 @@ struct hash_storage {
     self_allocated_ = false;
   }
 
-  void rehash() { resize(capacity_); }
+  void rehash() {
+    if (capacity_ != 0U) {
+      resize(capacity_);
+    }
+  }
 
   iterator iterator_at(size_type const i) noexcept {
     return {ctrl_ + i, entries_ + i};

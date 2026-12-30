@@ -4,6 +4,7 @@
 #include <type_traits>
 #include <utility>
 
+#include "cista/construct.h"
 #include "cista/exception.h"
 
 namespace cista {
@@ -17,14 +18,19 @@ struct optional {
                 !(sizeof...(Ts) == 1U &&
                   (std::is_base_of_v<optional, std::decay_t<Ts>> && ...))>>
   optional(Ts&&... t) noexcept(std::is_nothrow_constructible_v<T, Ts...>) {
-    new (&storage_[0]) T{std::forward<Ts>(t)...};
+    construct_in_place<T>(&storage_[0], std::forward<Ts>(t)...);
     valid_ = true;
   }
 
   template <typename... Ts>
   optional(std::nullopt_t) noexcept {}
 
-  optional(optional const& other) { copy(other); }
+  optional(optional const& other) {
+    if (other.has_value()) {
+      new (&storage_[0]) T(other.value());
+      valid_ = true;
+    }
+  }
   optional& operator=(optional const& other) { return copy(other); }
 
   optional(optional&& other) noexcept { move(std::forward<optional>(other)); }
@@ -32,22 +38,35 @@ struct optional {
     return move(std::forward<optional>(other));
   }
 
-  optional& copy(optional const& other) {
-    if (other.has_value()) {
-      new (&storage_[0]) T{other.value()};
+  ~optional() { reset(); }
+
+  void reset() noexcept {
+    if (valid_) {
+      valid_ = false;
+      reinterpret_cast<T*>(&storage_[0])->~T();
     }
+  }
 
-    valid_ = other.has_value();
-
+  optional& copy(optional const& other) {
+    if (&other != this) {
+      move(optional(other));
+    }
     return *this;
   }
 
   optional& move(optional&& other) {
-    if (other.has_value()) {
-      new (&storage_[0]) T(std::move(other.value()));
+    if (&other == this) {
+      return *this;
     }
 
-    valid_ = other.has_value();
+    if (other.has_value()) {
+      auto tmp = T(std::move(other.value()));
+      reset();
+      new (&storage_[0]) T(std::move(tmp));
+      valid_ = true;
+    } else {
+      reset();
+    }
 
     return *this;
   }

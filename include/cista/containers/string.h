@@ -3,6 +3,7 @@
 #include <cinttypes>
 #include <cstring>
 
+#include <functional>
 #include <ostream>
 #include <string>
 #include <string_view>
@@ -96,6 +97,12 @@ struct generic_string {
   static constexpr msize_t short_length_limit = 15U / sizeof(CharT);
 
   void set_owning(CharT const* str, msize_t const len) {
+    auto const capacity = is_short() ? short_length_limit : h_.size_;
+    if (str != nullptr && std::less<CharT const*>{}(str, data() + capacity) &&
+        std::less<CharT const*>{}(data(), str + len)) {
+      move_from(generic_string{str, len, owning});
+      return;
+    }
     reset();
     if (str == nullptr || len == 0U) {
       return;
@@ -128,15 +135,11 @@ struct generic_string {
   void set_non_owning(CharT const* str) { set_non_owning(str, mstrlen(str)); }
 
   void set_non_owning(CharT const* str, msize_t const len) {
-    reset();
-    if (str == nullptr || len == 0U) {
-      return;
-    }
-
-    if (len <= short_length_limit) {
+    if (str == nullptr || len <= short_length_limit) {
       return set_owning(str, len);
     }
 
+    reset();
     h_.is_short_ = false;
     h_.self_allocated_ = false;
     h_.ptr_ = str;

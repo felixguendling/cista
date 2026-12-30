@@ -89,3 +89,29 @@ TEST_CASE("fws_multimap_test, multimap_empty_key") {
   check_result(cista::offset::vector<int>({4, 5, 6}), *(begin(m) + 2));
   CHECK(end(m) == begin(m) + 3);
 }
+
+// Keys 0..3 with one value each: going back from the end.
+TEST_CASE("fws_multimap iterator minus") {
+  auto m = fws_multimap<unsigned, int>{};
+  for (auto const x : {10, 11, 12, 13}) {
+    m.push_back(x);
+    m.finish_key();
+  }
+  m.finish_map();
+
+  CHECK(end(m) - 4 == begin(m));
+  CHECK((end(m) - 1) - begin(m) == 3);
+  CHECK((*(end(m) - 1))[0U] == 13);
+  CHECK((*(end(m) - 3))[0U] == 11);
+  CHECK(begin(m) - end(m) == -4);
+}
+
+// A map without any key has no entries, neither before nor after finish_map().
+TEST_CASE("fws_multimap iterate empty map") {
+  auto m = fws_multimap<unsigned, int>{};
+  CHECK(begin(m) == end(m));
+  CHECK(std::distance(begin(m), end(m)) == 0);
+
+  m.finish_map();
+  CHECK(begin(m) == end(m));
+}

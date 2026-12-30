@@ -1,9 +1,13 @@
 #define DOCTEST_CONFIG_NO_EXCEPTIONS
 #include "doctest.h"
 
+#include <functional>
+#include <initializer_list>
 #include <memory>
+#include <string>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 #ifdef SINGLE_HEADER
 #include "cista.h"
@@ -394,4 +398,89 @@ TEST_CASE("hash_set serialize after erase") {
       }
     }
   }
+}
+
+// The key refers to a value stored in the map itself: "0" -> "1", "1" -> "2",
+// ... Every map[key] adds the next entry. When the map grows, all entries are
+// moved. So the key has to be copied before.
+template <typename String>
+void check_operator_with_own_value_as_key() {
+  auto const str = [](int const i) {
+    // Long enough to be stored on the heap.
+    return String{std::to_string(i) + std::string(40U, 'x')};
+  };
+
+  auto m = cista::raw::hash_map<String, String>{};
+  m[str(0)] = str(1);
+  for (auto i = 0; i != 100; ++i) {
+    auto const& next = m.at(str(i));
+    m[next] = str(i + 2);
+  }
+
+  CHECK(m.size() == 101U);
+  for (auto i = 0; i != 101; ++i) {
+    CHECK(m.at(str(i)) == str(i + 1));
+  }
+}
+
+TEST_CASE("hash_map operator[] with a value of the map as key") {
+  check_operator_with_own_value_as_key<std::string>();
+  check_operator_with_own_value_as_key<cista::raw::string>();
+}
+
+// There is nothing to rehash: no memory may be allocated, because an empty
+// table doesn't free it (checked by the leak detection of the address
+// sanitizer).
+TEST_CASE("hash_set rehash") {
+  auto s = cista::raw::hash_set<int>{};
+  s.rehash();
+  CHECK(s.empty());
+  CHECK(s.capacity() == 0U);
+
+  // With entries, all of them are still there.
+  for (auto i = 0; i != 20; ++i) {
+    s.emplace(i);
+  }
+  s.rehash();
+  CHECK(s.size() == 20U);
+  for (auto i = 0; i != 20; ++i) {
+    CHECK(s.find(i) != s.end());
+  }
+}
+
+// Set of integers that can be constructed from a list of anything (like a
+// vector of std::any). With braces, a copy would be a list with one entry (-1,
+// constructed from the original) instead of the original entries.
+struct any_list {
+  any_list(std::initializer_list<any_key> const l) {
+    for (auto const& x : l) {
+      entries_.push_back(x.value_);
+    }
+  }
+
+  std::size_t hash() const { return entries_.size(); }
+  friend bool operator==(any_list const& a, any_list const& b) {
+    return a.entries_ == b.entries_;
+  }
+
+  std::vector<int> entries_;
+};
+
+struct any_list_hash {
+  std::size_t operator()(any_list const& l) const { return l.hash(); }
+};
+
+TEST_CASE("hash_set copies and moves keys with an initializer_list ctor") {
+  using set = cista::raw::hash_set<any_list, any_list_hash, std::equal_to<>>;
+  auto const list = any_list{1, 2, 3};
+
+  // Copy into the set, then move while the set grows.
+  auto s = set{};
+  s.insert(list);
+  s.emplace(any_list{4, 5});
+  s.emplace(any_list{6});
+  s.emplace(any_list{7, 8, 9, 10});
+
+  CHECK(s.size() == 4U);
+  CHECK(s.at(list).entries_ == std::vector<int>{1, 2, 3});
 }

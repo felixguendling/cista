@@ -6,6 +6,8 @@
 #include "cista.h"
 #else
 #include "cista/containers/bitset.h"
+#include "cista/containers/hash_set.h"
+#include "cista/containers/vector.h"
 #include "cista/serialization.h"
 #endif
 
@@ -112,4 +114,35 @@ TEST_CASE("serialize") {
 
   auto const& deserialized = *cista::unchecked_deserialize<bitfield, mode>(buf);
   CHECK(deserialized == bitfield{std::string_view(s)});
+}
+
+// Only 5 of the 64 bits of the block belong to the bitset. The remaining ones
+// can be set by operator~ and one_out(), but they are not part of the value.
+TEST_CASE("bitset as hash key ignores unused bits") {
+  using bits = cista::bitset<5>;
+  auto const expected = bits{"11111"};
+  auto const inverted = ~bits{};
+  auto all = bits{};
+  all.one_out();
+  REQUIRE(expected == inverted);
+  REQUIRE(expected == all);
+  REQUIRE(expected.blocks_[0U] != inverted.blocks_[0U]);
+
+  auto s = cista::raw::hash_set<bits>{};
+  s.emplace(expected);
+  s.emplace(inverted);
+  s.emplace(all);
+  s.emplace(bits{"01111"});
+  CHECK(s.size() == 2U);
+  CHECK(s.find(inverted) != s.end());
+
+  // The same for a bitset that is part of the key.
+  auto v = cista::raw::hash_set<cista::raw::vector<bits>>{};
+  v.emplace(cista::raw::vector<bits>{expected});
+  v.emplace(cista::raw::vector<bits>{inverted});
+  CHECK(v.size() == 1U);
+
+  // Without unused bits, the hash is the hash of the blocks.
+  auto const h = cista::hashing<bits>{}(inverted);
+  CHECK(h == cista::hashing<decltype(expected.blocks_)>{}(expected.blocks_));
 }

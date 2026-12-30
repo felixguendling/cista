@@ -32,6 +32,14 @@ struct has_hash<T, std::void_t<decltype(std::declval<T>().hash())>>
     : std::true_type {};
 
 template <typename T, typename = void>
+struct has_seeded_hash : std::false_type {};
+
+template <typename T>
+struct has_seeded_hash<
+    T, std::void_t<decltype(std::declval<T>().hash(std::declval<hash_t>()))>>
+    : std::true_type {};
+
+template <typename T, typename = void>
 struct has_std_hash : std::false_type {};
 
 template <typename T>
@@ -49,6 +57,9 @@ struct is_optional<std::optional<T>> : std::true_type {};
 
 template <typename T>
 inline constexpr bool has_hash_v = detail::has_hash<T>::value;
+
+template <typename T>
+inline constexpr bool has_seeded_hash_v = detail::has_seeded_hash<T>::value;
 
 template <typename T>
 inline constexpr bool has_std_hash_v = detail::has_std_hash<T>::value;
@@ -96,6 +107,8 @@ struct hashing {
     using Type = decay_t<T>;
     if constexpr (has_hash_v<Type>) {
       return hash_combine(el.hash(), seed);
+    } else if constexpr (has_seeded_hash_v<Type>) {
+      return el.hash(seed);
     } else if constexpr (is_pointer_v<Type>) {
       return hash_combine(seed, reinterpret_cast<intptr_t>(ptr_cast(el)));
     } else if constexpr (is_char_array_v<Type>) {
@@ -116,7 +129,7 @@ struct hashing {
     } else if constexpr (has_std_hash_v<Type>) {
       return hash_combine(std::hash<Type>()(el), seed);
     } else if constexpr (is_iterable_v<Type>) {
-      auto h = hash_combine(seed, 13000815972264588554ULL);
+      auto h = hash_combine(seed, ITERABLE_HASH);
       for (auto const& v : el) {
         h = hashing<std::decay_t<decltype(v)>>()(v, h);
       }
