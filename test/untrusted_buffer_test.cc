@@ -1,6 +1,7 @@
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "doctest.h"
@@ -572,6 +573,56 @@ TEST_CASE("untrusted: rtree") {
   SUBCASE("kind") { n.kind_ = static_cast<rtree::kind>(100U); }
 
   check_rejected<rtree>(buf);
+}
+
+// For example an empty file or network message. There is no first element. So
+// accessing it to get the address of the data would abort the program if the
+// standard library checks the index.
+TEST_CASE("untrusted: empty input") {
+  struct message {
+    data::vector<int> numbers_;
+  };
+  constexpr auto const kChecks =
+      mode::WITH_STATIC_VERSION | mode::WITH_INTEGRITY;
+
+  auto bytes = cista::byte_buf{};
+  check_rejected<message>(bytes);
+  CHECK_THROWS((cista::deserialize<message, kChecks>(bytes)));
+  CHECK_THROWS(cista::unchecked_deserialize<message>(bytes));
+
+  auto str = std::string{};
+  CHECK_THROWS(cista::deserialize<message>(str));
+  CHECK_THROWS(cista::deserialize<message>(std::string_view{}));
+
+  auto buf = cista::buffer{std::size_t{0U}};
+  CHECK_THROWS(cista::deserialize<message>(buf));
+
+  // A valid message can be loaded from a string_view.
+  auto const value = message{{1, 2, 3}};
+  auto const valid = cista::serialize(value);
+  CHECK(cista::deserialize<message>(
+            std::string_view{reinterpret_cast<char const*>(valid.data()),
+                             valid.size()})
+            ->numbers_ == data::vector<int>{1, 2, 3});
+}
+
+// The version is complete, but the last byte of the value is missing. This is
+// an error even if all other checks are disabled.
+TEST_CASE("untrusted: input ends in the middle of the value") {
+  struct message {
+    int a_, b_;
+  };
+  constexpr auto const kVersion = mode::WITH_STATIC_VERSION;
+
+  auto const value = message{1, 2};
+  auto buf = cista::serialize<kVersion>(value);
+  CHECK(cista::unchecked_deserialize<message, kVersion>(buf)->b_ == 2);
+
+  buf.pop_back();
+  CHECK_THROWS((cista::unchecked_deserialize<message, kVersion>(buf)));
+  CHECK_THROWS((cista::unchecked_deserialize<message, kVersion>(
+      buf.data(), buf.data() + buf.size())));
+  CHECK_THROWS((cista::deserialize<message, kVersion>(buf)));
 }
 
 }  // namespace untrusted_buffer_test

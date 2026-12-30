@@ -780,7 +780,8 @@ struct deep_check_context : public deserialization_context<Mode> {
 
 template <typename T, mode const Mode = mode::NONE>
 void check(std::uint8_t const* const from, std::uint8_t const* const to) {
-  verify(to - from > data_start(Mode), "invalid range");
+  verify(to - from >= root_start<T>(Mode) + static_cast<offset_t>(sizeof(T)),
+         "invalid range");
 
   if constexpr ((Mode & mode::_RUNTIME_VERSION) == mode::_RUNTIME_VERSION) {
     verify(convert_endian<Mode>(*reinterpret_cast<hash_t const*>(from)) ==
@@ -1421,11 +1422,12 @@ T* deserialize(CharT* from, CharT* to = nullptr) {
 
 template <typename T, mode const Mode = mode::NONE>
 T const* deserialize(std::string_view c) {
-  return deserialize<T const, Mode>(&c[0], &c[0] + c.size());
+  return deserialize<T, Mode>(c.data(), c.data() + c.size());
 }
 
 template <typename T, mode const Mode = mode::NONE, typename Container>
 auto deserialize(Container& c) {
+  verify(c.size() >= sizeof(T), "invalid range");
   return deserialize<T, Mode>(&c[0], &c[0] + c.size());
 }
 
@@ -1436,6 +1438,7 @@ T* unchecked_deserialize(std::uint8_t* from, std::uint8_t* to = nullptr) {
 
 template <typename T, mode const Mode = mode::NONE, typename Container>
 T* unchecked_deserialize(Container& c) {
+  verify(c.size() >= sizeof(T), "invalid range");
   return unchecked_deserialize<T, Mode>(&c[0], &c[0] + c.size());
 }
 
