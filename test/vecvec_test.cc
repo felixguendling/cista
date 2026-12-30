@@ -1,6 +1,8 @@
 #include <cstdint>
+#include <cstdio>
 #include <algorithm>
 #include <array>
+#include <filesystem>
 #include <limits>
 #include <list>
 #include <memory>
@@ -547,6 +549,40 @@ TEST_CASE("paged_vecvec bucket too large") {
   CHECK(v.size() == 1U);
   CHECK(v[0U].size() == 32768U);
   CHECK(v[0U].back() == 1U);
+}
+
+// The data has an 8 bit size type, so there can be 255 elements. A page that
+// doesn't fit must throw: a size that starts at 0 again cuts off the data.
+TEST_CASE("paged throws if the size type of the data is exhausted") {
+  using data_t = cista::basic_mmap_vec<std::uint32_t, std::uint8_t>;
+  using paged_t = cista::paged<data_t, std::uint8_t, std::uint8_t, 4U, 64U>;
+  constexpr auto const FILENAME = "paged_exhausted.bin";
+
+  {
+    auto p = paged_t{data_t{cista::mmap{FILENAME}}};
+
+    // Three pages with 64 elements each: 192 of 255 elements are used.
+    auto const first = p.create_page(64U);
+    *p.data(first) = 7U;
+    p.create_page(64U);
+    p.create_page(64U);
+    CHECK(p.data_.size() == 192U);
+
+    // 192 + 64 = 256 elements are one too many.
+    CHECK_THROWS(p.create_page(64U));
+    CHECK(p.data_.size() == 192U);
+
+    // Smaller pages still fit, also when an existing page has to grow.
+    auto const small = p.create_page(4U);
+    CHECK(small.start_ == 192U);
+    CHECK_THROWS(p.resize_page(small, 64U));
+    CHECK(p.resize_page(small, 32U).start_ == 196U);
+    CHECK(p.data_.size() == 228U);
+    CHECK(*p.data(first) == 7U);
+  }
+
+  CHECK(std::filesystem::file_size(FILENAME) == 228U * sizeof(std::uint32_t));
+  CHECK(std::remove(FILENAME) == 0);
 }
 
 // The elements have to be converted one by one if the source has another

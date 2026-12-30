@@ -7,6 +7,7 @@
 
 #include "cista/bit_counting.h"
 #include "cista/containers/array.h"
+#include "cista/is_valid_index.h"
 #include "cista/next_power_of_2.h"
 #include "cista/verify.h"
 
@@ -70,7 +71,8 @@ struct paged {
       return {size, capacity, start};
     } else {
       auto const start = data_.size();
-      data_.resize(data_.size() + capacity);
+      data_.resize(
+          to_index<typename DataVec::size_type>(data_.size(), capacity));
       return {size, capacity, start};
     }
   }
