@@ -224,11 +224,9 @@ void serialize(Ctx& c, T const* origin, offset_t const pos) {
     serialize(c, static_cast<typename Type::value_type const*>(origin), pos);
   } else if constexpr (!std::is_scalar_v<Type>) {
     static_assert(to_tuple_works_v<Type>, "Please implement custom serializer");
-    std::apply(
-        [&](auto const*... members) {
-          serialize_members(c, origin, pos, members...);
-        },
-        to_ptr_tuple(*origin));
+    apply_members(*origin, [&](auto&&... members) {
+      serialize_members(c, origin, pos, &members...);
+    });
   } else if constexpr (std::numeric_limits<Type>::is_integer &&
                        endian_conversion_necessary<Ctx::MODE>()) {
     c.write(pos, convert_endian<Ctx::MODE>(*origin));

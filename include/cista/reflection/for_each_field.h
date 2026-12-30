@@ -16,7 +16,8 @@ void for_each_ptr_field(T& t, Fn&& fn) {
   } else if constexpr (std::is_scalar_v<T>) {
     fn(t);
   } else {
-    std::apply([&](auto&&... args) { (fn(args), ...); }, to_ptr_tuple(t));
+    [[maybe_unused]] auto const call = [&](auto* member) { fn(member); };
+    apply_members(t, [&](auto&&... members) { (call(&members), ...); });
   }
 }
 
@@ -29,7 +30,7 @@ void for_each_field(T& t, Fn&& fn) {
   } else if constexpr (std::is_scalar_v<T>) {
     fn(t);
   } else {
-    std::apply([&](auto&&... args) { (fn(args), ...); }, to_tuple(t));
+    apply_members(t, [&](auto&&... members) { (fn(members), ...); });
   }
 }
 
