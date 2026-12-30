@@ -5,6 +5,7 @@
 #include <memory>
 #include <vector>
 
+#include "cista/force_inline.h"
 #include "cista/hash.h"
 #include "cista/offset_t.h"
 #include "cista/serialized_size.h"
@@ -31,13 +32,14 @@ struct buf {
   }
 
   template <typename T>
-  void write(std::size_t const pos, T const& val) {
+  CISTA_FORCE_INLINE void write(std::size_t const pos, T const& val) {
     verify(buf_.size() >= pos + serialized_size<T>(), "out of bounds write");
     std::memcpy(&buf_[pos], &val, serialized_size<T>());
   }
 
-  offset_t write(void const* ptr, std::size_t const num_bytes,
-                 std::size_t alignment = 0U) {
+  CISTA_FORCE_INLINE offset_t write(void const* ptr,
+                                    std::size_t const num_bytes,
+                                    std::size_t alignment = 0U) {
     auto start = static_cast<offset_t>(size());
     if (alignment > 1U && buf_.size() != 0U) {
       auto unaligned_ptr = static_cast<void*>(addr(start));

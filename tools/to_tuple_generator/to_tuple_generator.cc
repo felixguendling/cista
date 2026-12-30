@@ -30,6 +30,7 @@ int main(int argc, char** argv) {
 #include <functional>
 #include <tuple>
 
+#include "cista/force_inline.h"
 #include "cista/reflection/arity.h"
 
 namespace cista {
@@ -102,13 +103,13 @@ constexpr inline auto to_tuple(T&& t) {
 
 template <typename T, typename Fn,
           std::enable_if_t<detail::has_cista_members_v<T>, void*> = nullptr>
-inline auto apply_members(T& t, Fn&& fn) {
+CISTA_FORCE_INLINE auto apply_members(T& t, Fn&& fn) {
   return std::apply(std::forward<Fn>(fn), to_tuple(t));
 }
 
 template <typename T, typename Fn,
           std::enable_if_t<!detail::has_cista_members_v<T>, void*> = nullptr>
-inline auto apply_members(T& t, Fn&& fn) {
+CISTA_FORCE_INLINE auto apply_members(T& t, Fn&& fn) {
   constexpr auto const a = arity<T>();
   static_assert(a <= )"
             << max_members << R"(, "Max. supported members: )" << max_members
