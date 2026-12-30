@@ -119,6 +119,12 @@ struct c_arrays {
   int x_{0};
 };
 
+template <std::size_t Size>
+struct one_c_array {
+  auto cista_members() { return std::tie(el_); }
+  int el_[Size]{};
+};
+
 // Saves and loads a struct with C arrays. The strings are too long to be stored
 // inside the string object: their pointers have to be found inside the array.
 // Returns the saved bytes.
@@ -157,6 +163,13 @@ TEST_CASE("cista_members with C arrays") {
       2U * sizeof(int);
   CHECK(saved[pos] == 0U);
   CHECK(saved[pos + 3U] == 3U);
+
+  // The array size is part of the type hash. Otherwise, the version check would
+  // accept a file that was written with a different array size.
+  CHECK(cista::static_type_hash<one_c_array<3>>() !=
+        cista::static_type_hash<one_c_array<4>>());
+  CHECK(cista::type_hash<one_c_array<3>>() !=
+        cista::type_hash<one_c_array<4>>());
 }
 
 }  // namespace cista_members_c_array

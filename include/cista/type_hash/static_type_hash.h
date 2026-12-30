@@ -94,7 +94,8 @@ constexpr hash_data<NMaxTypes> static_type_hash(T const*,
 
 template <typename Tuple, std::size_t NMaxTypes, std::size_t I>
 constexpr auto hash_tuple_element(hash_data<NMaxTypes> const h) noexcept {
-  using element_type = std::decay_t<std::tuple_element_t<I, Tuple>>;
+  using element_type =
+      std::remove_cv_t<std::remove_reference_t<std::tuple_element_t<I, Tuple>>>;
   return static_type_hash(null<element_type>(), h);
 }
 
@@ -174,6 +175,12 @@ constexpr auto static_type_hash(std::chrono::time_point<Clock, Duration> const*,
 template <typename T, std::size_t Size, std::size_t NMaxTypes>
 constexpr auto static_type_hash(array<T, Size> const*,
                                 hash_data<NMaxTypes> h) noexcept {
+  h = static_type_hash(null<T>(), h);
+  return h.combine(hash("array")).combine(Size);
+}
+
+template <typename T, std::size_t Size, std::size_t NMaxTypes>
+constexpr auto static_type_hash(T (*)[Size], hash_data<NMaxTypes> h) noexcept {
   h = static_type_hash(null<T>(), h);
   return h.combine(hash("array")).combine(Size);
 }
