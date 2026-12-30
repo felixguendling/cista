@@ -1,7 +1,9 @@
 #include <cstdint>
+#include <algorithm>
 #include <any>
 #include <array>
 #include <iterator>
+#include <list>
 #include <memory>
 #include <set>
 #include <sstream>
@@ -119,6 +121,63 @@ cista::raw::vector<move_only_int> make_move_only_int_vector(
     v.emplace_back(i);
   }
   return v;
+}
+
+TEST_CASE("range insert and set give the same elements as std::vector") {
+  // Ranges with the same trivially copyable type are copied as one block, all
+  // others element by element.
+  auto const check = [](auto const& source) {
+    auto v = cista::offset::vector<int>{};
+    auto expected = std::vector<int>{};
+
+    // Insert at the beginning (0), in the middle (1) and at the end (2). The
+    // vector grows several times, but not in every round. So, elements are
+    // inserted into new and into existing memory.
+    for (auto round = 0; round != 30; ++round) {
+      auto const pos = round % 3 * static_cast<int>(expected.size()) / 2;
+      auto const it = v.insert(begin(v) + pos, begin(source), end(source));
+      expected.insert(begin(expected) + pos, begin(source), end(source));
+
+      CHECK(it == begin(v) + pos);
+      REQUIRE(v.size() == expected.size());
+      CHECK(std::equal(begin(v), end(v), begin(expected)));
+    }
+
+    // Replaces all existing elements.
+    v.set(begin(source), end(source));
+    REQUIRE(v.size() == source.size());
+    CHECK(std::equal(begin(v), end(v), begin(source)));
+  };
+
+  check(std::vector<int>{1, 2, 3});  // One block of memory.
+  check(std::list<int>{4, 5, 6});  // Same type, but not one block of memory.
+  check(std::vector<short>{7, 8, 9});  // Has to be converted to int.
+  check(std::vector<int>{});
+}
+
+TEST_CASE("resize initializes elements in memory that was used before") {
+  auto v = cista::offset::vector<int>{};
+  v.resize(100U, 7);
+
+  // The memory of the elements 10 to 99 still contains 7.
+  v.resize(10U);
+  v.resize(100U);
+  CHECK(std::count(begin(v), begin(v) + 10, 7) == 10);
+  CHECK(std::count(begin(v) + 10, end(v), 0) == 90);
+
+  v.resize(10U);
+  v.resize(100U, 5);
+  CHECK(std::count(begin(v), begin(v) + 10, 7) == 10);
+  CHECK(std::count(begin(v) + 10, end(v), 5) == 90);
+
+  // Default values of members are kept.
+  struct value {
+    int a_{3};
+  };
+  auto values = cista::offset::vector<value>{};
+  values.resize(4U);
+  CHECK(std::all_of(begin(values), end(values),
+                    [](value const& x) { return x.a_ == 3; }));
 }
 
 TEST_CASE("range insert middle move only test") {
@@ -405,6 +464,25 @@ TEST_CASE("offset vector move preserves non owning source") {
   CHECK(moved[0] == 1U);
   CHECK(moved[1] == 2U);
   CHECK(moved[2] == 3U);
+}
+
+TEST_CASE("serialize into a reserved buffer") {
+  // 100 integers, saved into a buffer that has enough memory from the start.
+  auto v = cista::offset::vector<std::uint64_t>{};
+  v.resize(100U, 7U);
+  auto const expected = cista::serialize(v);
+
+  auto buf = cista::buf{};
+  buf.reserve(expected.size());
+  auto const* const memory = buf.buf_.data();
+  cista::serialize(buf, v);
+
+  // Reserved memory is not content: the data starts at the beginning, exactly
+  // as without reserve.
+  CHECK(buf.buf_ == expected);
+
+  // The buffer did not have to grow, so its memory is still the same.
+  CHECK(buf.buf_.data() == memory);
 }
 
 #ifndef CISTA_TEST_NO_RAW_SERIALIZATION

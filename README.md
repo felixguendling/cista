@@ -117,6 +117,31 @@ using t = data::hash_map<child, int>;
 // ... usage, serialization as in the previous examples
 ```
 
+High performance example for trusted data: reuses a reserved buffer and skips all checks when loading:
+
+```cpp
+namespace data = cista::offset;
+constexpr auto const kMode = cista::mode::UNCHECKED;
+
+struct entry {
+  std::uint64_t id_;
+  data::string name_;
+};
+using entries = data::vector<entry>;
+
+auto buf = cista::buf<cista::buffer>{};  // Faster to reuse than std::vector.
+buf.reserve(16 * 1024 * 1024);  // Expected size, still grows if needed.
+
+for (auto const& batch : batches) {
+  buf.reset();  // Keeps the memory for the next batch.
+  cista::serialize<kMode>(buf, batch);
+  send(buf.buf_);
+}
+
+// Deserialize.
+auto e = cista::deserialize<entries, kMode>(buf.buf_);
+```
+
 # Benchmarks
 
 Have a look at the [benchmark repository](https://github.com/felixguendling/cpp-serialization-benchmark) for more details.

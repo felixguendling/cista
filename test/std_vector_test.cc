@@ -129,6 +129,32 @@ TEST_CASE("vector tuple test") {
   cista::get<3>(*tuple).~X();
 }
 
+// cista doesn't know std::vector, it is only saved and loaded by the two
+// functions above. It can contain itself without declaring this anywhere.
+TEST_CASE("std::vector that contains itself") {
+  struct tree {
+    std::uint32_t value_;
+    std::vector<tree> children_;
+  };
+
+  // 1 -> (2 -> (3), 4)
+  auto buf = cista::byte_buf{};
+  {
+    auto const value = tree{1U, {tree{2U, {tree{3U, {}}}}, tree{4U, {}}}};
+    buf = cista::serialize(value);
+  }
+
+  auto* const t = cista::deserialize<tree>(buf);
+  CHECK(t->value_ == 1U);
+  REQUIRE(t->children_.size() == 2U);
+  CHECK(t->children_[0].value_ == 2U);
+  REQUIRE(t->children_[0].children_.size() == 1U);
+  CHECK(t->children_[0].children_[0].value_ == 3U);
+  CHECK(t->children_[1].value_ == 4U);
+  CHECK(t->children_[1].children_.empty());
+  t->~tree();
+}
+
 TEST_CASE("std::vector with corrupt size is rejected") {
   using T = std::vector<std::int64_t>;
 

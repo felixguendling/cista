@@ -4,17 +4,12 @@
 #include <algorithm>
 #include <filesystem>
 
-#include "cista/cista_member_offset.h"
 #include "cista/containers/array.h"
 #include "cista/containers/mmap_vec.h"
 #include "cista/containers/vector.h"
-#include "cista/endian/conversion.h"
 #include "cista/io.h"
 
 namespace cista {
-
-template <typename Ctx, typename T>
-void serialize(Ctx& c, T const* origin, offset_t const pos);
 
 template <typename DataType,  //
           template <typename, typename...> typename VectorType,  //
@@ -224,29 +219,23 @@ struct basic_rtree {
     template <typename Ctx>
     friend void serialize(Ctx& c, node const* origin,
                           cista::offset_t const pos) {
-      using Type = std::decay_t<decltype(*origin)>;
-      c.write(pos + cista_member_offset(Type, count_),
-              convert_endian<Ctx::MODE>(origin->count_));
-      c.write(pos + cista_member_offset(Type, kind_),
-              convert_endian<Ctx::MODE>(origin->kind_));
-      c.write(pos + cista_member_offset(Type, rects_),
-              convert_endian<Ctx::MODE>(origin->rects_));
       if (origin->kind_ == kind::kLeaf) {
-        auto const size =
-            static_cast<offset_t>(sizeof(DataType) * origin->data_.size());
-        auto const data_start = pos + cista_member_offset(Type, data_);
-        auto i = 0U;
-        for (auto it = data_start; it != data_start + size;
-             it += sizeof(DataType)) {
-          serialize(c, &(origin->data_[i++]), it);
-        }
+        serialize_members(c, origin, pos, &origin->count_, &origin->kind_,
+                          &origin->rects_, &origin->data_);
+      } else {
+        serialize_members(c, origin, pos, &origin->count_, &origin->kind_,
+                          &origin->rects_, &origin->children_);
       }
     }
 
     template <typename Ctx>
     friend void deserialize(Ctx const& ctx, node* el) {
+      deserialize(ctx, &el->count_);
+      deserialize(ctx, &el->rects_);
       if (el->kind_ == kind::kLeaf) {
         deserialize(ctx, &el->data_);
+      } else {
+        deserialize(ctx, &el->children_);
       }
     }
 

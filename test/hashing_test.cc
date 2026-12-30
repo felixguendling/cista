@@ -113,3 +113,23 @@ TEST_CASE("pair hash uses the full 64bit hash on every platform") {
   CHECK(cista::hashing<std::pair<std::int32_t, std::int64_t>>{}(
             std::pair<std::int32_t, std::int64_t>{1, 2}) == expected);
 }
+
+TEST_CASE("floating point hash uses the whole value") {
+  // Casting to an integer would map all of these to zero.
+  auto const h = cista::hashing<double>{};
+  CHECK(h(0.25) != h(0.5));
+  CHECK(h(0.25) != h(-0.25));
+  CHECK(h(0.25) != h(0.0));
+  // Too large for a 64 bit integer.
+  CHECK(h(1e300) != h(1e301));
+
+  // Equal values need equal hashes: 0.0 == -0.0, although the bits differ.
+  CHECK(h(0.0) == h(-0.0));
+
+  // 1000 different values in [0, 1) have 1000 different hashes.
+  auto hashes = std::set<cista::hash_t>{};
+  for (auto i = 0U; i != 1000U; ++i) {
+    hashes.emplace(h(i / 1000.0));
+  }
+  CHECK(hashes.size() == 1000U);
+}

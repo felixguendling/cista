@@ -9,7 +9,9 @@
 #ifdef SINGLE_HEADER
 #include "cista.h"
 #else
+#include "cista/containers/vector.h"
 #include "cista/reflection/for_each_field.h"
+#include "cista/serialization.h"
 #include "cista/targets/file.h"
 #endif
 
@@ -52,6 +54,32 @@ TEST_CASE("file") {
   f.seekg(start);
   f.read(reinterpret_cast<char*>(&number), sizeof(number));
   CHECK(number == 77);
+}
+
+// 800 kB of integers. While saving to a file, the check sum is computed in
+// blocks of 512 kB that are read from the file. While loading, it is computed
+// from memory. Both have to give the same result, whatever hash is used:
+// otherwise, loading fails with "invalid checksum".
+TEST_CASE("check sum of a file with more than one block") {
+  constexpr auto const FILENAME = "large_checksum.bin";
+  constexpr auto const MODE = mode::WITH_STATIC_VERSION | mode::WITH_INTEGRITY;
+
+  auto v = offset::vector<std::uint64_t>{};
+  for (auto i = 0U; i != 100000U; ++i) {
+    v.push_back(i);
+  }
+
+  {
+    auto f = file{FILENAME, "w+"};
+    serialize<MODE>(f, v);
+  }
+
+  auto b = file{FILENAME, "r"}.content();
+  CHECK(*deserialize<offset::vector<std::uint64_t>, MODE>(b) == v);
+
+  // One changed bit in the last block is noticed.
+  b.data()[b.size() - 1U] ^= 1U;
+  CHECK_THROWS(deserialize<offset::vector<std::uint64_t>, MODE>(b));
 }
 
 // Reading starts at the beginning of the file every time, also after writing

@@ -185,6 +185,11 @@ struct basic_vector {
   bool empty() const noexcept { return size() == 0U; }
 
   template <typename It>
+  static constexpr auto const is_trivial_copy =
+      std::is_trivially_copyable_v<T> &&
+      std::is_same_v<T, typename std::iterator_traits<It>::value_type>;
+
+  template <typename It>
   void set(It begin_it, It end_it) {
     auto const range_size = std::distance(begin_it, end_it);
     verify(
@@ -194,11 +199,15 @@ struct basic_vector {
     clear();
     reserve(static_cast<size_type>(range_size));
 
-    auto copy_source = begin_it;
-    auto copy_target = el_;
-    for (; copy_source != end_it; ++copy_source, ++copy_target) {
-      construct_in_place<T>(copy_target,
-                            std::forward<decltype(*copy_source)>(*copy_source));
+    if constexpr (is_trivial_copy<It>) {
+      std::uninitialized_copy(begin_it, end_it, data());
+    } else {
+      auto copy_source = begin_it;
+      auto copy_target = el_;
+      for (; copy_source != end_it; ++copy_source, ++copy_target) {
+        construct_in_place<T>(
+            copy_target, std::forward<decltype(*copy_source)>(*copy_source));
+      }
     }
 
     used_size_ = static_cast<size_type>(range_size);
@@ -293,20 +302,28 @@ struct basic_vector {
     reserve(used_size_ + new_count);
     pos = begin() + pos_idx;
 
-    for (auto src_last = end() - 1, dest_last = end() + new_count - 1;
-         !(src_last == pos - 1); --src_last, --dest_last) {
-      if (dest_last >= end()) {
-        new (dest_last) T(std::move(*src_last));
-      } else {
-        *dest_last = std::move(*src_last);
+    if constexpr (is_trivial_copy<FwdIt>) {
+      if (pos != end()) {
+        std::memmove(pos + new_count, pos,
+                     static_cast<std::size_t>(end() - pos) * sizeof(T));
       }
-    }
+      std::uninitialized_copy(first, last, pos);
+    } else {
+      for (auto src_last = end() - 1, dest_last = end() + new_count - 1;
+           !(src_last == pos - 1); --src_last, --dest_last) {
+        if (dest_last >= end()) {
+          new (dest_last) T(std::move(*src_last));
+        } else {
+          *dest_last = std::move(*src_last);
+        }
+      }
 
-    for (auto insert_ptr = pos; !(first == last); ++first, ++insert_ptr) {
-      if (insert_ptr >= end()) {
-        new (insert_ptr) T(std::forward<decltype(*first)>(*first));
-      } else {
-        *insert_ptr = std::forward<decltype(*first)>(*first);
+      for (auto insert_ptr = pos; !(first == last); ++first, ++insert_ptr) {
+        if (insert_ptr >= end()) {
+          new (insert_ptr) T(std::forward<decltype(*first)>(*first));
+        } else {
+          *insert_ptr = std::forward<decltype(*first)>(*first);
+        }
       }
     }
 
@@ -346,9 +363,7 @@ struct basic_vector {
       return;
     }
     reserve(size);
-    for (auto i = used_size_; i < size; ++i) {
-      new (el_ + i) T{};
-    }
+    std::uninitialized_value_construct(data() + used_size_, data() + size);
     used_size_ = size;
   }
 
@@ -361,9 +376,7 @@ struct basic_vector {
       return;
     }
     reserve(size);
-    for (auto i = used_size_; i < size; ++i) {
-      new (el_ + i) T(init);
-    }
+    std::uninitialized_fill(data() + used_size_, data() + size, init);
     used_size_ = size;
   }
 
@@ -422,7 +435,11 @@ struct basic_vector {
     auto const mem_buf = static_cast<T*>(mem.get());
     construct(mem_buf + used_size_);
 
-    if (size() != 0) {
+    if constexpr (std::is_trivially_copyable_v<T>) {
+      if (size() != 0) {
+        std::memcpy(mem_buf, data(), size() * sizeof(T));
+      }
+    } else if (size() != 0) {
       try {
         auto move_target = mem_buf;
         for (auto& el : *this) {

@@ -12,7 +12,7 @@
 namespace data = cista::raw;
 
 constexpr auto const CHECKSUM_INTEGRITY_AND_VERSION =
-    sizeof(void*) == 4 ? 13257487024504530042ULL : 10074751584048131577ULL;
+    sizeof(void*) == 4 ? 1033633453462939477ULL : 15939323131069756410ULL;
 
 namespace graphns::raw {
 

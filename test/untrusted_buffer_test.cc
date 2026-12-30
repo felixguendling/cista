@@ -327,6 +327,94 @@ TEST_CASE("untrusted: raw pointer overwrites a checked size") {
 }
 #endif
 
+// Data nested deeper than 32 levels is loaded later, after its size and pointer
+// were already checked. Here, the last element of a chain with 40 elements
+// contains numbers (or raw pointers) that refer to exactly this size or pointer
+// of an element that is still waiting: loading them changes what was checked
+// before. The waiting element would then access memory far outside of the
+// buffer, so it has to be checked again.
+template <typename Link>
+struct chain_link {
+  Link link_;
+  data::unique_ptr<chain_link> next_;
+};
+
+// Creates the chain, `init` fills each element, `attack` gets a pointer to the
+// element at depth `i` and to the last element in the serialized buffer. The
+// positions are the same in a copy of the buffer that was already loaded.
+template <typename Link, mode Mode, typename Init, typename Attack>
+void check_changed_after_check(Init&& init, Attack&& attack) {
+  using link_t = chain_link<Link>;
+  constexpr auto const kLength = 40U;
+
+  auto root = link_t{};
+  auto* last = &root;
+  init(last->link_);
+  for (auto i = 1U; i != kLength; ++i) {
+    last->next_ = data::make_unique<link_t>();
+    last = last->next_.get();
+    init(last->link_);
+  }
+  auto const buf = cista::serialize<Mode>(root);
+
+  auto loaded = buf;
+  auto positions = std::vector<std::ptrdiff_t>{};
+  for (auto const* x = cista::deserialize<link_t, Mode>(loaded); x != nullptr;
+       x = x->next_.get()) {
+    positions.emplace_back(reinterpret_cast<std::uint8_t const*>(x) -
+                           loaded.data());
+  }
+  REQUIRE(positions.size() == kLength);
+
+  // It depends on the types which element is the first one that has to wait.
+  for (auto i = 25U; i != kLength - 1U; ++i) {
+    auto changed = buf;
+    attack(reinterpret_cast<link_t*>(changed.data() + positions[i])->link_,
+           reinterpret_cast<link_t*>(changed.data() + positions.back())->link_);
+    CHECK_THROWS((cista::deserialize<link_t, Mode>(changed)));
+  }
+}
+
+TEST_CASE("untrusted: change after check, big endian") {
+  static constexpr auto const kMode = mode::SERIALIZE_BIG_ENDIAN;
+
+  struct link {
+    data::vector<std::uint32_t> numbers_;
+    data::unique_ptr<std::uint64_t> number_;
+    data::hash_map<std::uint32_t, std::uint32_t> map_;
+  };
+  auto const init = [](link& l) {
+    l.numbers_.resize(2U);
+    l.number_ = data::make_unique<std::uint64_t>(7U);
+    l.map_.emplace(1U, 2U);
+  };
+
+  // Lets the numbers of the last element start at `target`.
+  auto const refer_to = [](link& last, void const* target) {
+    auto const offset =
+        reinterpret_cast<std::uint8_t const*>(target) -
+        reinterpret_cast<std::uint8_t const*>(&last.numbers_.el_);
+    last.numbers_.el_.offset_ =
+        cista::convert_endian<kMode>(static_cast<cista::offset_t>(offset));
+  };
+
+  SUBCASE("vector size") {
+    check_changed_after_check<link, kMode>(init, [&](link& l, link& last) {
+      refer_to(last, &l.numbers_.used_size_);
+    });
+  }
+
+  SUBCASE("unique_ptr") {
+    check_changed_after_check<link, kMode>(
+        init, [&](link& l, link& last) { refer_to(last, &l.number_.el_); });
+  }
+
+  SUBCASE("hash map capacity") {
+    check_changed_after_check<link, kMode>(
+        init, [&](link& l, link& last) { refer_to(last, &l.map_.capacity_); });
+  }
+}
+
 // Containers that store indices or sizes of another member: the changed index
 // is 1,000,000 or not sorted.
 TEST_CASE("untrusted: vecvec") {
