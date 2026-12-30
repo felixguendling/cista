@@ -129,9 +129,11 @@ struct variant {
       });
       return *this;
     }
-    destruct();
+    using Type = std::decay_t<Arg>;
+    auto tmp = Type(std::forward<Arg>(arg));
+    reset();
+    new (&storage_) Type(std::move(tmp));
     idx_ = static_cast<index_t>(index_of_type<Arg, T...>());
-    new (&storage_) std::decay_t<Arg>(std::forward<Arg>(arg));
     return *this;
   }
 #if _MSVC_LANG >= 202002L || __cplusplus >= 202002L
@@ -196,19 +198,21 @@ struct variant {
   template <typename Arg, typename... CtorArgs>
   Arg& emplace(CtorArgs&&... ctor_args) {
     static_assert(index_of_type<Arg, T...>() != TYPE_NOT_FOUND);
-    destruct();
-    idx_ = static_cast<index_t>(index_of_type<Arg, T...>());
-    return *construct_in_place<std::decay_t<Arg>>(
+    reset();
+    auto& el = *construct_in_place<std::decay_t<Arg>>(
         &storage_, std::forward<CtorArgs>(ctor_args)...);
+    idx_ = static_cast<index_t>(index_of_type<Arg, T...>());
+    return el;
   }
 
   template <std::size_t I, typename... CtorArgs>
   type_at_index_t<I, T...>& emplace(CtorArgs&&... ctor_args) {
     static_assert(I < sizeof...(T));
-    destruct();
-    idx_ = I;
-    return *construct_in_place<std::decay_t<type_at_index_t<I, T...>>>(
+    reset();
+    auto& el = *construct_in_place<std::decay_t<type_at_index_t<I, T...>>>(
         &storage_, std::forward<CtorArgs>(ctor_args)...);
+    idx_ = static_cast<index_t>(I);
+    return el;
   }
 
   constexpr std::size_t index() const noexcept { return idx_; }

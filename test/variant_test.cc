@@ -2,6 +2,7 @@
 
 #include <any>
 #include <array>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -98,9 +99,11 @@ TEST_CASE("variant basic methods") {
       [](auto&& e) { CHECK(std::is_same_v<std::decay_t<decltype(e)>, a>); });
   CHECK(entries == std::array<int, NUM_ENTRIES>{0, 0, 0, 0, 0, 0,  //
                                                 0, 0, 0, 0, 0, 0});
+  // The new value is created first (in a temporary) and then moved into the
+  // variant. So there is one more move and one more destructor call for b.
   v = b{};
   CHECK(entries == std::array<int, NUM_ENTRIES>{0, 0, 0, 0, 0, 1,  //
-                                                1, 0, 1, 0, 0, 1});
+                                                1, 0, 2, 0, 0, 2});
   entries = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
 
   v.apply(
@@ -109,7 +112,7 @@ TEST_CASE("variant basic methods") {
                                                 0, 0, 0, 0, 0, 0});
 
   v = a{};
-  CHECK(entries == std::array<int, NUM_ENTRIES>{1, 0, 1, 0, 0, 1,  //
+  CHECK(entries == std::array<int, NUM_ENTRIES>{1, 0, 2, 0, 0, 2,  //
                                                 0, 0, 0, 0, 0, 1});
   entries = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
 
@@ -122,7 +125,7 @@ TEST_CASE("variant basic methods") {
   v.apply(
       [](auto&& e) { CHECK(std::is_same_v<std::decay_t<decltype(e)>, b>); });
   CHECK(entries == std::array<int, NUM_ENTRIES>{0, 0, 0, 0, 0, 1,  //
-                                                0, 1, 0, 0, 0, 0});
+                                                0, 1, 1, 0, 0, 1});
   entries = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
 
   v = a{};
@@ -130,8 +133,8 @@ TEST_CASE("variant basic methods") {
   entries = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
 
   v.swap(u);
-  CHECK(entries == std::array<int, NUM_ENTRIES>{0, 0, 1, 0, 0, 1,  //
-                                                0, 0, 2, 0, 0, 2});
+  CHECK(entries == std::array<int, NUM_ENTRIES>{0, 0, 2, 0, 0, 2,  //
+                                                0, 0, 3, 0, 0, 3});
 
   v = a{};
   u = a{};
@@ -371,4 +374,61 @@ TEST_CASE("variant copies a vector of any") {
   auto emplaced = cista::variant<int, any_vec>{1};
   CHECK(emplaced.emplace<any_vec>(v).size() == 3U);
   CHECK(emplaced.emplace<1U>(v).size() == 3U);
+}
+
+// The assigned string is owned by the vector that is destroyed by the
+// assignment. The strings are too long for the inline storage of std::string.
+TEST_CASE("variant assign a child of the value") {
+  using var = cista::variant<std::string, std::vector<std::string>>;
+  auto const str = std::string(40U, 'a');
+
+  auto copied = var{std::vector<std::string>{str}};
+  copied = cista::get<std::vector<std::string>>(copied)[0];
+  CHECK(cista::get<std::string>(copied) == str);
+
+  auto moved = var{std::vector<std::string>{str}};
+  moved = std::move(cista::get<std::vector<std::string>>(moved)[0]);
+  CHECK(cista::get<std::string>(moved) == str);
+}
+
+struct throws_on_copy {
+  explicit throws_on_copy(int const i) : i_{i} {
+    if (i == 0) {
+      throw std::runtime_error{"constructor"};
+    }
+  }
+  throws_on_copy(throws_on_copy const& o) : i_{0} {
+    if (o.i_ != 0) {
+      throw std::runtime_error{"copy"};
+    }
+  }
+  throws_on_copy(throws_on_copy&&) = default;
+  throws_on_copy& operator=(throws_on_copy const&) = default;
+  throws_on_copy& operator=(throws_on_copy&&) = default;
+  ~throws_on_copy() { CHECK(i_ != 0); }
+  int i_;
+};
+
+// The destructor checks that it is only called for objects that were created.
+TEST_CASE("variant exception while setting a new value") {
+  using var = cista::variant<std::string, throws_on_copy>;
+  auto const str = std::string(40U, 'a');
+  auto const x = throws_on_copy{1};
+
+  // Assignment: the copy fails before the old value is destroyed.
+  auto v = var{str};
+  CHECK_THROWS(v = x);
+  CHECK(cista::get<std::string>(v) == str);
+
+  // emplace creates the new value in place. So the old value is already
+  // destroyed, and the variant has no value (like std::variant).
+  CHECK_THROWS(v.emplace<throws_on_copy>(0));
+  CHECK(!v.valid());
+  v = str;
+  CHECK_THROWS(v.emplace<1U>(0));
+  CHECK(!v.valid());
+
+  // It can be used again.
+  v = throws_on_copy{2};
+  CHECK(cista::get<throws_on_copy>(v).i_ == 2);
 }
