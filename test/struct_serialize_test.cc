@@ -1,11 +1,11 @@
 #include "doctest.h"
 
-#include <cstring>
-#include <array>
+#include <cstdio>
 
 #ifdef SINGLE_HEADER
 #include "cista.h"
 #else
+#include "cista/mmap.h"
 #include "cista/serialization.h"
 #endif
 
@@ -42,18 +42,22 @@ struct alignas(16) aligned_16 {
 
 template <cista::mode Mode>
 void check_aligned_16() {
-  auto const value = aligned_16{1.5, 2.5};
-  auto const buf = cista::serialize<Mode>(value);
+  constexpr auto const FILENAME = "struct_serialize_aligned_16.bin";
 
-  // Load from an aligned address like a memory mapped file.
-  alignas(16) auto mem = std::array<std::uint8_t, 64U>{};
-  REQUIRE(buf.size() <= mem.size());
-  std::memcpy(mem.data(), buf.data(), buf.size());
+  // A memory mapped file is always aligned. The memory of a std::vector isn't:
+  // malloc on 32bit Windows only guarantees 8 bytes.
+  {
+    auto mem = cista::buf<cista::mmap>{cista::mmap{FILENAME}};
+    auto const value = aligned_16{1.5, 2.5};
+    cista::serialize<Mode>(mem, value);
 
-  auto const* s =
-      cista::deserialize<aligned_16, Mode>(mem.data(), mem.data() + buf.size());
-  CHECK(s->x_ == 1.5);
-  CHECK(s->y_ == 2.5);
+    auto const* s = cista::deserialize<aligned_16, Mode>(
+        mem.base(), mem.base() + mem.size());
+    CHECK(s->x_ == 1.5);
+    CHECK(s->y_ == 2.5);
+  }
+
+  CHECK(std::remove(FILENAME) == 0);
 }
 
 // The version and the check sum have 8 bytes each. With only one of them, there
