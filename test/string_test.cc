@@ -562,3 +562,162 @@ TEST_CASE("short string with a zero inside") {
   auto buf = cista::serialize(x);
   CHECK(cista::deserialize<cista::offset::string>(buf)->view() == a);
 }
+
+TEST_CASE("string resize") {
+  // Empty -> grow with non-zero char stays inline up to short_length_limit.
+  auto s = string{};
+  s.resize(0U);
+  CHECK(s.empty());
+  CHECK(s.data() == nullptr);
+
+  s.resize(5U, 'a');
+  CHECK(s.is_short());
+  CHECK(s.size() == 5U);
+  CHECK(s.view() == "aaaaa");
+
+  s.resize(15U, 'b');
+  CHECK(s.is_short());
+  CHECK(s.size() == 15U);
+  CHECK(s.view() == "aaaaabbbbbbbbbb");
+
+  s.resize(7U);
+  CHECK(s.is_short());
+  CHECK(s.size() == 7U);
+  CHECK(s.view() == "aaaaabb");
+
+  s.resize(20U, 'c');
+  CHECK(!s.is_short());
+  CHECK(s.size() == 20U);
+  CHECK(s.view() == "aaaaabbccccccccccccc");
+
+  s.resize(40U, 'd');
+  CHECK(!s.is_short());
+  CHECK(s.size() == 40U);
+  CHECK(s.view() == "aaaaabbcccccccccccccdddddddddddddddddddd");
+
+  s.resize(10U);
+  CHECK(s.size() == 10U);
+  CHECK(s.view() == "aaaaabbccc");
+
+  // Grow from shrunk heap back within inline limit with non-zero char.
+  s.resize(12U, 'e');
+  CHECK(s.is_short());
+  CHECK(s.size() == 12U);
+  CHECK(s.view() == "aaaaabbcccee");
+
+  s.resize(0U);
+  CHECK(s.empty());
+  CHECK(!s.is_short());
+  CHECK(s.data() == nullptr);
+}
+
+TEST_CASE("string resize with default zero char") {
+  // Default fill is '\0': keep on heap so size() stays exact.
+  auto s = string{};
+  s.resize(8U);
+  CHECK(!s.is_short());
+  CHECK(s.size() == 8U);
+  CHECK(s.view() == std::string_view{"\0\0\0\0\0\0\0\0", 8U});
+
+  // Callback-style buffer fill (e.g. ImGui InputTextCallback).
+  std::memcpy(s.data(), "hello", 5U);
+  s.resize(5U);
+  CHECK(s.size() == 5U);
+  CHECK(s.view() == "hello");
+
+  auto short_s = string{"abc"};
+  REQUIRE(short_s.is_short());
+  short_s.resize(6U);
+  CHECK(!short_s.is_short());
+  CHECK(short_s.size() == 6U);
+  CHECK(short_s.view() == std::string_view{"abc\0\0\0", 6U});
+
+  short_s.resize(10U, 'x');
+  CHECK(!short_s.is_short());
+  CHECK(short_s.size() == 10U);
+  CHECK(short_s.view() == std::string_view{"abc\0\0\0xxxx", 10U});
+
+  // After shrinking past the NUL, growing with non-zero fits inline again.
+  short_s.resize(3U);
+  CHECK(short_s.view() == "abc");
+  short_s.resize(5U, 'z');
+  CHECK(short_s.is_short());
+  CHECK(short_s.view() == "abczz");
+}
+
+TEST_CASE("string resize non-owning generic_string") {
+  auto external = std::string{"01234567890123456789"};
+  auto s = cista::raw::generic_string{external,
+                                      cista::raw::generic_string::non_owning};
+  REQUIRE(!s.is_short());
+  REQUIRE(s.data() == external.data());
+
+  s.resize(static_cast<cista::raw::generic_string::msize_t>(external.size()));
+  CHECK(s.data() != external.data());
+  CHECK(s.view() == external);
+  s[0] = 'X';
+  CHECK(external[0] == '0');
+
+  auto s2 = cista::raw::generic_string{external,
+                                       cista::raw::generic_string::non_owning};
+  s2.resize(5U);
+  CHECK(s2.view() == "01234");
+  CHECK(s2.data() != external.data());
+  CHECK(external == "01234567890123456789");
+
+  auto s3 = cista::raw::generic_string{external,
+                                       cista::raw::generic_string::non_owning};
+  s3.resize(24U, '!');
+  CHECK(s3.view() == "01234567890123456789!!!!");
+  CHECK(s3.data() != external.data());
+  CHECK(external == "01234567890123456789");
+}
+
+TEST_CASE("offset string resize and serialize") {
+  namespace data = cista::offset;
+  constexpr auto const MODE =
+      cista::mode::WITH_INTEGRITY | cista::mode::DEEP_CHECK;
+
+  auto v = data::vector<data::string>{};
+  v.emplace_back();
+  v.back().resize(6U, 'a');
+
+  v.emplace_back("hello");
+  v.back().resize(24U, '!');
+
+  v.emplace_back(LONG_STR);
+  v.back().resize(5U);
+
+  v.emplace_back("ab");
+  v.back().resize(5U);
+
+  auto const buf = cista::serialize<MODE>(v);
+  auto const* copy = cista::deserialize<data::vector<data::string>, MODE>(buf);
+  REQUIRE(copy->size() == 4U);
+  CHECK((*copy)[0].view() == "aaaaaa");
+  CHECK((*copy)[1].view() == "hello!!!!!!!!!!!!!!!!!!!");
+  CHECK((*copy)[2].view() == "hello");
+  CHECK((*copy)[3].view() == std::string_view{"ab\0\0\0", 5U});
+}
+
+TEST_CASE("u16string and u32string resize") {
+  auto s16 = u16string{u"abc"};
+  s16.resize(7U, u'x');
+  CHECK(s16.is_short());
+  CHECK(s16.view() == u"abcxxxx");
+  s16.resize(10U, u'y');
+  CHECK(!s16.is_short());
+  CHECK(s16.view() == u"abcxxxxyyy");
+  s16.resize(2U);
+  CHECK(s16.view() == u"ab");
+
+  auto s32 = u32string{U"a"};
+  s32.resize(3U, U'b');
+  CHECK(s32.is_short());
+  CHECK(s32.view() == U"abb");
+  s32.resize(5U, U'c');
+  CHECK(!s32.is_short());
+  CHECK(s32.view() == U"abbcc");
+  s32.resize(0U);
+  CHECK(s32.empty());
+}
