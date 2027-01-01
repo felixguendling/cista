@@ -131,11 +131,6 @@ struct basic_rtree {
     /// Quicksort implementation for sorting rectangles and their attached data.
     void qsort(std::uint32_t const start, std::uint32_t const end,
                std::uint32_t const index, bool const rev) {
-      // Simplification for the struct rect
-      struct rect4 {
-        NumType all[Dims * 2U];
-      };
-
       auto const nrects = end - start;
       if (nrects < 2) {
         return;
@@ -144,17 +139,20 @@ struct basic_rtree {
       auto const right = nrects - 1;
       auto const pivot = nrects / 2;
       swap(start + pivot, start + right);
-      auto const rects = reinterpret_cast<rect4 const*>(&rects_[start]);
+      auto const key = [&](std::uint32_t const i) {
+        auto const& r = rects_[start + i];
+        return index < Dims ? r.min_[index] : r.max_[index - Dims];
+      };
       if (!rev) {
         for (auto i = 0U; i != nrects; ++i) {
-          if (rects[i].all[index] < rects[right].all[index]) {
+          if (key(i) < key(right)) {
             swap(start + i, start + left);
             ++left;
           }
         }
       } else {
         for (auto i = 0U; i != nrects; ++i) {
-          if (rects[right].all[index] < rects[i].all[index]) {
+          if (key(right) < key(i)) {
             swap(start + i, start + left);
             ++left;
           }
