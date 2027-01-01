@@ -20,10 +20,6 @@ template <typename DataType,  //
 struct basic_rtree {
   static constexpr auto const kInfinity = std::numeric_limits<NumType>::max();
 
-  static constexpr auto const kSplitMinItemsPercentage = 10U;
-  static constexpr auto const kSplitMinItems =
-      ((MaxItems * kSplitMinItemsPercentage) / 100) + 1;
-
   enum class kind : std::uint8_t { kLeaf, kBranch, kEndFreeList };
 
   struct node;
@@ -121,48 +117,6 @@ struct basic_rtree {
   };
 
   struct node {
-    void sort_by_axis(std::uint32_t const axis, bool const rev,
-                      bool const max) {
-      auto const by_index =
-          max ? static_cast<std::uint32_t>(Dims + axis) : axis;
-      qsort(0U, count_, by_index, rev);
-    }
-
-    /// Quicksort implementation for sorting rectangles and their attached data.
-    void qsort(std::uint32_t const start, std::uint32_t const end,
-               std::uint32_t const index, bool const rev) {
-      auto const nrects = end - start;
-      if (nrects < 2) {
-        return;
-      }
-      auto left = 0U;
-      auto const right = nrects - 1;
-      auto const pivot = nrects / 2;
-      swap(start + pivot, start + right);
-      auto const key = [&](std::uint32_t const i) {
-        auto const& r = rects_[start + i];
-        return index < Dims ? r.min_[index] : r.max_[index - Dims];
-      };
-      if (!rev) {
-        for (auto i = 0U; i != nrects; ++i) {
-          if (key(i) < key(right)) {
-            swap(start + i, start + left);
-            ++left;
-          }
-        }
-      } else {
-        for (auto i = 0U; i != nrects; ++i) {
-          if (key(right) < key(i)) {
-            swap(start + i, start + left);
-            ++left;
-          }
-        }
-      }
-      swap(start + left, start + right);
-      qsort(start, start + left, index, rev);
-      qsort(start + left + 1, end, index, rev);
-    }
-
     std::uint32_t choose_least_enlargement(rect const& insert_rect) const {
       auto j = 0U;
       auto j_enlarge = kInfinity;
@@ -193,16 +147,6 @@ struct basic_rtree {
       }
       --count_;
       ++into.count_;
-    }
-
-    /// Swaps rectangles and their data.
-    void swap(std::uint32_t const i, std::uint32_t const j) noexcept {
-      std::swap(rects_[i], rects_[j]);
-      if (kind_ == kind::kLeaf) {
-        std::swap(data_[i], data_[j]);
-      } else {
-        std::swap(children_[i], children_[j]);
-      }
     }
 
     rect bounding_box() const noexcept {
@@ -269,7 +213,7 @@ struct basic_rtree {
       }
 
       auto split = false;
-      node_insert(m_.rect_, m_.root_, insert_rect, std::move(data), 0, split);
+      node_insert(m_.rect_, m_.root_, insert_rect, std::move(data), split);
       if (!split) {
         m_.rect_.expand(insert_rect);
         ++m_.count_;
@@ -294,8 +238,7 @@ struct basic_rtree {
   }
 
   void node_insert(rect const& nr, node_idx_t const n_idx,
-                   rect const& insert_rect, DataType data, std::uint32_t depth,
-                   bool& split) {
+                   rect const& insert_rect, DataType data, bool& split) {
     auto& current_node = get_node(n_idx);
     if (current_node.kind_ == kind::kLeaf) {
       if (current_node.count_ == MaxItems) {
@@ -312,9 +255,9 @@ struct basic_rtree {
     }
 
     // Choose a subtree for inserting the rectangle.
-    auto const i = node_choose(current_node, insert_rect, depth);
+    auto const i = node_choose(current_node, insert_rect);
     node_insert(current_node.rects_[i], current_node.children_[i], insert_rect,
-                data, depth + 1U, split);
+                data, split);
     if (!split) {
       get_node(n_idx).rects_[i].expand(insert_rect);
       return;
@@ -334,7 +277,7 @@ struct basic_rtree {
     n1.rects_[n1.count_] = get_node(right).bounding_box();
     n1.children_[n1.count_] = right;
     n1.count_++;
-    node_insert(nr, n_idx, insert_rect, std::move(data), depth, split);
+    node_insert(nr, n_idx, insert_rect, std::move(data), split);
   }
 
   void node_split(rect node_rect, node_idx_t const n_idx,
@@ -355,47 +298,37 @@ struct basic_rtree {
       }
     }
 
-    // MINITEMS by moving datas into underflowed nodes.
-    if (old_node.count_ < kSplitMinItems) {
-      // reverse sort by min axis
-      right.sort_by_axis(axis, true, false);
-      do {
-        right.move_rect_at_index_into(right.count_ - 1, old_node);
-      } while (old_node.count_ < kSplitMinItems);
-    } else if (right.count_ < kSplitMinItems) {
-      // reverse sort by max axis
-      old_node.sort_by_axis(axis, true, true);
-      do {
-        old_node.move_rect_at_index_into(old_node.count_ - 1, right);
-      } while (right.count_ < kSplitMinItems);
-    }
-    if (old_node.kind_ == kind::kBranch) {
-      old_node.sort_by_axis(0, true, false);
-      right.sort_by_axis(0, true, false);
+    if (right.count_ == 0U) {
+      auto j = 0U;
+      auto j_dist = kInfinity;
+      for (auto i = 0U; i != old_node.count_; ++i) {
+        auto const max_dist =
+            node_rect.max_[axis] - old_node.rects_[i].max_[axis];
+        if (max_dist < j_dist) {
+          j = i;
+          j_dist = max_dist;
+        }
+      }
+      old_node.move_rect_at_index_into(j, right);
     }
   }
 
-  std::uint32_t node_choose(node const& search_node, rect const& search_rect,
-                            std::uint32_t const depth) {
-    auto const h = m_.path_hint_[depth];
-    if (h < search_node.count_) {
-      if (search_node.rects_[h].contains(search_rect)) {
-        return h;
-      }
-    }
-
-    // Take a quick look for the first node that contain the rect.
+  std::uint32_t node_choose(node const& search_node,
+                            rect const& search_rect) const {
+    auto j = search_node.count_;
+    auto j_area = kInfinity;
     for (auto i = 0U; i != search_node.count_; ++i) {
       if (search_node.rects_[i].contains(search_rect)) {
-        m_.path_hint_[depth] = i;
-        return i;
+        auto const area = search_node.rects_[i].area();
+        if (area < j_area) {
+          j = i;
+          j_area = area;
+        }
       }
     }
-
-    // Fallback to using che "choose least enlargment" algorithm.
-    auto const i = search_node.choose_least_enlargement(search_rect);
-    m_.path_hint_[depth] = i;
-    return i;
+    return j == search_node.count_
+               ? search_node.choose_least_enlargement(search_rect)
+               : j;
   }
 
   node& get_node(node_idx_t const node_id) { return nodes_[node_id]; }

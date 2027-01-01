@@ -1,4 +1,6 @@
+#include <algorithm>
 #include <fstream>
+#include <vector>
 #include "doctest.h"
 
 #ifdef SINGLE_HEADER
@@ -87,30 +89,96 @@ TEST_SUITE("rtree") {
     SUBCASE("integer coordinates") { check_rtree_big_endian<std::int32_t>(); }
   }
 
-  TEST_CASE("sort by axis") {
-    int N = 10;
+  // 5,000 entries in layouts that are hard to split: all at the same position,
+  // only 9 different positions, all on one line, nested boxes around the same
+  // center, and random boxes.
+  TEST_CASE("search equals linear search") {
+    using tree_t = cista::raw::rtree<std::uint32_t, 2U, double>;
+    constexpr auto const kEntries = 5000U;
 
-    std::vector<cista::rtree<size_t>::rect> rand_rects_list;
-    for (int i = 0; i < N; ++i) {
-      fill_rand_rect(rand_rects_list);
-    }
-
-    cista::rtree<size_t> rt;
-    for (size_t i = 0; i < rand_rects_list.size(); ++i) {
-      cista::rtree<size_t>::coord_t min = rand_rects_list[i].min_;
-      cista::rtree<size_t>::coord_t max = rand_rects_list[i].max_;
-      rt.insert(min, max, i);
-    }
-
-    rt.get_node(rt.m_.root_).sort_by_axis(0, true, true);
-    bool sorted = true;
-    for (size_t i = 0; i < rt.get_node(rt.m_.root_).count_ - 1; ++i) {
-      if (rt.get_node(rt.m_.root_).rects_[i].max_[0] <
-          rt.get_node(rt.m_.root_).rects_[i + 1].max_[0]) {
-        sorted = false;
+    auto state = std::uint32_t{1U};
+    auto const rand = [&](std::uint32_t const n) {
+      state = state * 1664525U + 1013904223U;
+      return (state >> 8U) % n;
+    };
+    auto const box = [&](int const layout,
+                         std::uint32_t const i) -> tree_t::rect {
+      switch (layout) {
+        case 0: return {{5.0, 5.0}, {5.0, 5.0}};
+        case 1: {
+          auto const x = static_cast<double>(rand(3U));
+          auto const y = static_cast<double>(rand(3U));
+          return {{x, y}, {x, y}};
+        }
+        case 2: {
+          auto const x = static_cast<double>(rand(1000U)) / 100.0;
+          return {{x, 1.0}, {x, 1.0}};
+        }
+        case 3: {
+          auto const r = static_cast<double>(i) / 1000.0;
+          return {{5.0 - r, 5.0 - r}, {5.0 + r, 5.0 + r}};
+        }
+        default: {
+          auto const x = static_cast<double>(rand(1000U)) / 100.0;
+          auto const y = static_cast<double>(rand(1000U)) / 100.0;
+          return {{x, y},
+                  {x + static_cast<double>(rand(50U)) / 100.0,
+                   y + static_cast<double>(rand(50U)) / 100.0}};
+        }
       }
+    };
+
+    for (auto layout = 0; layout != 5; ++layout) {
+      CAPTURE(layout);
+
+      auto t = tree_t{};
+      auto boxes = std::vector<tree_t::rect>{};
+      auto is_deleted = std::vector<bool>(kEntries);
+      for (auto i = 0U; i != kEntries; ++i) {
+        boxes.emplace_back(box(layout, i));
+        t.insert(boxes.back().min_, boxes.back().max_, i);
+      }
+
+      // The tree finds exactly the entries that intersect the search area.
+      auto const check = [&]() {
+        for (auto q = 0U; q != 20U; ++q) {
+          auto const area = box(q % 2U == 0U ? layout : 4, rand(kEntries));
+          auto expected = std::vector<std::uint32_t>{};
+          for (auto i = 0U; i != kEntries; ++i) {
+            if (!is_deleted[i] && boxes[i].intersects(area)) {
+              expected.emplace_back(i);
+            }
+          }
+          auto found = std::vector<std::uint32_t>{};
+          t.search(area.min_, area.max_,
+                   [&](auto const&, auto const&, std::uint32_t const i) {
+                     found.emplace_back(i);
+                     return true;
+                   });
+          std::sort(begin(found), end(found));
+          CHECK(found == expected);
+        }
+      };
+      check();
+
+      // Every second entry is deleted: the others are still found.
+      for (auto i = 0U; i < kEntries; i += 2U) {
+        t.delete_element(boxes[i].min_, boxes[i].max_, i);
+        is_deleted[i] = true;
+      }
+      CHECK(t.m_.count_ == kEntries / 2U);
+      CHECK(t.cista_is_consistent());
+      check();
+
+      // The deleted entries are added again: all entries are found.
+      for (auto i = 0U; i < kEntries; i += 2U) {
+        t.insert(boxes[i].min_, boxes[i].max_, i);
+        is_deleted[i] = false;
+      }
+      CHECK(t.m_.count_ == kEntries);
+      CHECK(t.cista_is_consistent());
+      check();
     }
-    CHECK(sorted);
   }
 
   TEST_CASE("new node") {
