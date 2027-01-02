@@ -4,6 +4,7 @@
 #include "doctest.h"
 
 #include <cstdint>
+#include <vector>
 
 #include "cista/containers/flat_matrix.h"
 
@@ -27,6 +28,30 @@ TEST_CASE("flat_matrix with too many entries") {
   CHECK(m.entries_.size() == 0U);
   m.resize(5U, 0U);
   CHECK(m.entries_.size() == 0U);
+}
+
+TEST_CASE("flat_matrix row iteration") {
+  auto m = cista::offset::make_flat_matrix<int>(2U, 3U);
+  for (auto i = 0U; i != 6U; ++i) {
+    m.entries_[i] = static_cast<int>(i);
+  }
+
+  auto row = m[1U];
+  for (auto& x : row) {
+    x *= 10;
+  }
+  CHECK(std::vector<int>(row.begin(), row.end()) ==
+        std::vector<int>{30, 40, 50});
+
+  // The row before is not touched.
+  auto const& c = m;
+  auto const first = c[0U];
+  CHECK(std::vector<int>(begin(first), end(first)) ==
+        std::vector<int>{0, 1, 2});
+
+  // A row without columns is empty.
+  auto empty = cista::raw::make_flat_matrix<int>(2U, 0U);
+  CHECK(empty[1U].begin() == empty[1U].end());
 }
 
 #endif
