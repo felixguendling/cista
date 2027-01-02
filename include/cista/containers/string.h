@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cinttypes>
+#include <cstdlib>
 #include <cstring>
 
 #include <functional>
@@ -378,6 +379,71 @@ struct generic_string {
       h_.size_ = size_before - n;
     }
     return *this;
+  }
+
+  void resize(msize_t const new_size, CharT const ch = CharT{}) {
+    if (new_size == 0U) {
+      reset();
+      return;
+    }
+
+    auto const old_size = size();
+    if (new_size <= old_size) {
+      if (!is_short() && !h_.self_allocated_) {
+        set_owning(data(), new_size);
+      } else if (new_size < old_size) {
+        if (is_short()) {
+          std::char_traits<CharT>::assign(s_.s_ + new_size, old_size - new_size,
+                                          CharT{});
+        } else {
+          h_.size_ = new_size;
+        }
+      }
+      return;
+    }
+
+    auto const can_store_inline =
+        new_size <= short_length_limit && ch != CharT{} &&
+        (old_size == 0U || is_short() || fits_inline(data(), old_size));
+    if (can_store_inline) {
+      if (is_short()) {
+        std::char_traits<CharT>::assign(s_.s_ + old_size, new_size - old_size,
+                                        ch);
+      } else {
+        CharT tmp[short_length_limit]{};
+        if (old_size > 0U) {
+          std::memcpy(tmp, data(),
+                      static_cast<std::size_t>(old_size) * sizeof(CharT));
+        }
+        std::char_traits<CharT>::assign(tmp + old_size, new_size - old_size,
+                                        ch);
+        reset();
+        s_.is_short_ = true;
+        std::memcpy(s_.s_, tmp, sizeof(tmp));
+      }
+      return;
+    }
+
+    auto const realloc_in_place =
+        !is_short() && h_.self_allocated_ && h_.ptr_ != nullptr;
+    auto const bytes = static_cast<std::size_t>(new_size) * sizeof(CharT);
+    auto const ptr = static_cast<CharT*>(
+        realloc_in_place ? std::realloc(data(), bytes) : std::malloc(bytes));
+    if (ptr == nullptr) {
+      throw_exception(std::bad_alloc{});
+    }
+    if (!realloc_in_place) {
+      if (old_size > 0U) {
+        std::memcpy(ptr, data(),
+                    static_cast<std::size_t>(old_size) * sizeof(CharT));
+      }
+      reset();
+      h_.is_short_ = false;
+      h_.self_allocated_ = true;
+    }
+    std::char_traits<CharT>::assign(ptr + old_size, new_size - old_size, ch);
+    h_.ptr_ = ptr;
+    h_.size_ = new_size;
   }
 
   constexpr bool starts_with(generic_string const& s) const noexcept {
